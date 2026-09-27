@@ -16,13 +16,13 @@ docker-compose.yml  PostgreSQL、Redis、后端、Worker、前端演示部署
 
 ## 本地运行
 
-后端需要 Python 3.12。进入 `backend`，复制 `.env.example` 为 `.env`，创建虚拟环境并安装 `requirements.txt`，然后运行：
+后端已在 Python 3.12 和 Debian 13 的 Python 3.13 上验证。进入 `backend`，复制 `.env.example` 为 `.env`，创建虚拟环境并安装 `requirements.txt`，然后运行：
 
 ```bash
 uvicorn app.main:app --reload
 ```
 
-开发配置默认用 SQLite 和内联任务。访问 `http://localhost:8000/docs` 查看接口；也可以运行 `pytest -q` 验证关键流程。
+开发配置默认用 SQLite 和内联任务。访问 `http://localhost:8000/docs` 查看接口；也可以运行 `python -m pytest -q` 验证关键流程。
 
 前端需要 Node.js 24。进入 `frontend` 后运行：
 
@@ -32,6 +32,8 @@ npm run dev
 ```
 
 浏览器访问 `http://localhost:5173`。本地开发服务器会将 `/api` 请求转发到后端。
+
+内存较小的 Debian 虚拟机可以使用 Python 服务和 Nginx 部署，操作与本次验证记录见 [Debian 部署文档](docs/DEBIAN_DEPLOY.md)。
 
 也可以在仓库根目录建立 `.env`（参考 `backend/.env.example`），然后运行 `docker compose up --build`，访问 `http://localhost:8080`。Docker 演示使用 PostgreSQL 与 Redis；如需使用录音或模型抽取，应在 `.env` 配置实际 API 地址、模型名和密钥。
 
