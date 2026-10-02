@@ -1,0 +1,18 @@
+body { margin: 0; font-family: system-ui, sans-serif; font-size: 15px; color: #222; background: #fafafa; }
+main { max-width: 1100px; margin: 20px auto; padding: 0 16px 40px; }
+h1 { font-size: 24px; }
+fieldset { margin: 18px 0; padding: 14px; border: 1px solid #aaa; background: white; }
+legend { font-weight: bold; }
+button, input, select, textarea { font: inherit; }
+button { padding: 5px 10px; margin: 3px 5px 3px 0; cursor: pointer; }
+button:disabled { cursor: default; }
+input, select { padding: 4px; margin: 3px 8px 3px 0; max-width: 100%; }
+table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+th, td { text-align: left; border-bottom: 1px solid #ddd; padding: 6px; }
+textarea { display: block; width: 100%; box-sizing: border-box; margin-top: 6px; resize: vertical; }
+.columns { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+.notice { padding: 10px; border: 1px solid #b49b39; background: #fffbe7; }
+.message { min-height: 24px; white-space: pre-wrap; color: #924200; }
+audio { display: block; width: 100%; max-width: 550px; margin: 8px 0; }
+li { margin: 8px 0; overflow-wrap: anywhere; }
+@media (max-width: 650px) { .columns { grid-template-columns: 1fr; } main { padding: 0 8px 24px; } th, td { padding: 3px; } }

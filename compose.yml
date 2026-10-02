@@ -1,0 +1,88 @@
+name: medical-records-copilot
+x-backend: &backend
+  build: ./backend
+  environment: &backend-env
+    APP_ENV: ${APP_ENV:-development}
+    DATABASE_URL: postgresql+psycopg://medical:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/medical
+    REDIS_URL: redis://redis:6379/0
+    STORAGE_ROOT: /data/audio
+    TASK_MODE: celery
+    ASR_PROVIDER: ${ASR_PROVIDER:-demo}
+    ASR_MODEL: ${ASR_MODEL:-Qwen/Qwen3-ASR-1.7B}
+    ASR_ALIGNER: ${ASR_ALIGNER:-Qwen/Qwen3-ForcedAligner-0.6B}
+    ASR_DEVICE: ${ASR_DEVICE:-cuda:0}
+    COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    TRUSTED_ORIGINS: ${TRUSTED_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+    DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
+    DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-5}
+  volumes:
+    - audio:/data/audio
+  depends_on:
+    postgres: { condition: service_healthy }
+    redis: { condition: service_healthy }
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: medical
+      POSTGRES_USER: medical
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes: ["database:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U medical -d medical"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes: ["redis:/data"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  migrate:
+    <<: *backend
+    command: ["alembic", "upgrade", "head"]
+  api:
+    <<: *backend
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8000/api/health/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+  worker:
+    <<: *backend
+    command: ["celery", "-A", "app.modules.transcription.tasks:celery_app", "worker", "-Q", "asr", "--concurrency=1", "--loglevel=INFO"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+  control:
+    <<: *backend
+    command: ["celery", "-A", "app.modules.transcription.tasks:celery_app", "worker", "-Q", "control", "--concurrency=1", "--loglevel=INFO"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+  beat:
+    <<: *backend
+    command: ["celery", "-A", "app.modules.transcription.tasks:celery_app", "beat", "--schedule=/data/celerybeat.db", "--loglevel=INFO"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+  frontend:
+    build: ./frontend
+    ports: ["127.0.0.1:8080:80"]
+    depends_on:
+      api: { condition: service_healthy }
+    restart: unless-stopped
+volumes:
+  database:
+  audio:
+  redis:
