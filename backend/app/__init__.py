@@ -1,1 +1,0 @@
-"""AI outpatient documentation backend."""
