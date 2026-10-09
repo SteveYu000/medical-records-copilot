@@ -11,6 +11,9 @@
     "preview": "vite preview --host 127.0.0.1"
   },
   "dependencies": {
+    "@tiptap/pm": "3.31.4",
+    "@tiptap/starter-kit": "3.31.4",
+    "@tiptap/vue-3": "3.31.4",
     "libopus-wasm": "0.4.1",
     "vue": "^3.5.0"
   },

@@ -20,6 +20,8 @@ def environment(tmp_path, monkeypatch):
     monkeypatch.setenv("TASK_MODE", "local")
     monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv("COOKIE_SECURE", "false")
+    monkeypatch.setenv("TEXT_MODEL_PROVIDER", "template")
+    monkeypatch.setenv("TEXT_MODEL_TEMPLATE_DELAY_MS", "0")
     get_settings.cache_clear()
     asr_provider.cache_clear()
     all_models()

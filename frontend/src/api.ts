@@ -49,4 +49,4 @@ export interface Review {
   confirmation: { actor_id: string; created_at: number } | null; suggestions: Suggestion[];
   history: { id: string; number: number; author_id: string; created_at: number }[];
 }
-export interface RuntimeConfig { asr_provider: string; max_recording_seconds: number; max_pending_bytes: number }
+export interface RuntimeConfig { asr_provider: string; text_model_provider: string; max_recording_seconds: number; max_pending_bytes: number }

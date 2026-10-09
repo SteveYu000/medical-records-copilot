@@ -1,0 +1,28 @@
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class DocumentCreate(BaseModel):
+    document_type: Literal["rounds", "admission", "transfer", "discharge"] = "rounds"
+    client_key: str = Field(min_length=1, max_length=80)
+
+
+class EvidenceBinding(BaseModel):
+    request_id: str
+    text: str = Field(max_length=1000)
+    fact_ids: list[str] = Field(max_length=20)
+    requires_review: bool = True
+
+
+class DocumentSection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(max_length=32)
+    editor_json: dict
+    bindings: list[EvidenceBinding] = Field(default_factory=list, max_length=200)
+
+
+class DocumentSave(BaseModel):
+    expected_revision: int = Field(ge=0)
+    snapshot_id: str | None = None
+    sections: list[DocumentSection] = Field(min_length=1, max_length=10)

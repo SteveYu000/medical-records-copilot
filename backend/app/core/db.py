@@ -52,13 +52,27 @@ def all_models():
     # Explicit metadata registry; models stay in their owning modules.
     from app.modules.audio import models as audio
     from app.modules.audit import models as audit
+    from app.modules.clinical_facts import models as clinical_facts
+    from app.modules.completion import models as completion
+    from app.modules.documents import models as documents
     from app.modules.identity import models as identity
     from app.modules.patients import models as patients
     from app.modules.recordings import models as recordings
     from app.modules.review import models as review
     from app.modules.rounds import models as rounds
+    from app.modules.terminology import models as terminology
     from app.modules.transcription import models as transcription
-    return (audio, audit, identity, patients, recordings, review, rounds, transcription)
+    return (audio, audit, identity, patients, recordings, review, rounds, transcription,
+            clinical_facts, documents, terminology, completion)
+
+
+def insert_if_missing(db, model, values, conflict_columns):
+    """Initialize shared state atomically on the two supported databases."""
+    if db.get_bind().dialect.name == "postgresql":
+        from sqlalchemy.dialects.postgresql import insert
+    else:
+        from sqlalchemy.dialects.sqlite import insert
+    return db.execute(insert(model).values(**values).on_conflict_do_nothing(index_elements=conflict_columns))
 
 
 def lock_row(db: Session, model, row_id: str):

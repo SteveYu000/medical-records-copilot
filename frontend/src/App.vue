@@ -5,6 +5,7 @@ import { api, json, type User, type Encounter, type Round, type Recording, type 
 import { prepareCapture, type Capture } from './audio/recorder'
 import { ChunkUploader, type UploadProgress } from './audio/uploader'
 import AudioPlayback from './audio/AudioPlayback.vue'
+import CompletionWorkbench from './completion/CompletionWorkbench.vue'
 
 const user = ref<User | null>(null)
 const username = ref('doctor')
@@ -34,7 +35,8 @@ const elapsed = ref(0)
 const progress = ref<UploadProgress>({ savedBytes: 0, savedChunks: 0, pendingBytes: 0, error: '' })
 const audio = ref<InstanceType<typeof AudioPlayback>>()
 const dirty = computed(() => Boolean(review.value && (draft.value !== review.value.text || decisions.value.length)))
-const locked = computed(() => phase.value !== 'idle' || dirty.value || busy.value)
+const documentDirty = ref(false)
+const locked = computed(() => phase.value !== 'idle' || dirty.value || documentDirty.value || busy.value)
 const canConfirm = computed(() => review.value?.revision_id && !dirty.value && !review.value.confirmation
   && review.value.changes.every(change => acknowledged.value.includes(change.id)))
 let capture: Capture | undefined
@@ -303,7 +305,7 @@ function seek(seconds: number) {
 }
 
 function warnClose(event: BeforeUnloadEvent) {
-  if (phase.value !== 'idle' || dirty.value) { event.preventDefault(); event.returnValue = '' }
+  if (phase.value !== 'idle' || dirty.value || documentDirty.value) { event.preventDefault(); event.returnValue = '' }
 }
 
 function visibilityChange() {
@@ -436,6 +438,9 @@ onUnmounted(() => {
           <p>已保存修订：{{ review.history.map(item => `v${item.number}`).join('、') || '暂无' }}</p>
         </template>
       </fieldset>
+      <CompletionWorkbench v-if="patient" :key="`${user.id}/${patient.id}`" :encounter-id="patient.id"
+        :round-id="currentRound?.id" :confirmed-revision-id="review?.confirmation ? review.revision_id : null"
+        :provider="config?.text_model_provider ?? 'template'" @dirty="documentDirty = $event" />
     </template>
   </main>
 </template>
