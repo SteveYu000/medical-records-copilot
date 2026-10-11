@@ -1,6 +1,6 @@
 import time
 
-from sqlalchemy import Float, ForeignKey, String, UniqueConstraint
+from sqlalchemy import Float, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, new_id
@@ -15,3 +15,7 @@ class Round(Base):
     client_key: Mapped[str] = mapped_column(String(80))
     status: Mapped[str] = mapped_column(String(20), default="open")
     created_at: Mapped[float] = mapped_column(Float, default=time.time)
+    occurred_at: Mapped[float | None] = mapped_column(Float)
+    input_revision: Mapped[int] = mapped_column(default=0)
+    input_text: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[float] = mapped_column(Float, default=time.time)

@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class DocumentCreate(BaseModel):
     document_type: Literal["rounds", "admission", "transfer", "discharge"] = "rounds"
     client_key: str = Field(min_length=1, max_length=80)
+    round_id: str | None = None
 
 
 class EvidenceBinding(BaseModel):
@@ -26,3 +27,14 @@ class DocumentSave(BaseModel):
     expected_revision: int = Field(ge=0)
     snapshot_id: str | None = None
     sections: list[DocumentSection] = Field(min_length=1, max_length=10)
+    pending_note: str = Field(default="", max_length=2000)
+
+
+class DocumentGenerate(BaseModel):
+    expected_revision: int = Field(ge=0)
+    snapshot_id: str
+
+
+class DocumentConfirm(BaseModel):
+    expected_revision: int = Field(ge=1)
+    acknowledged: bool

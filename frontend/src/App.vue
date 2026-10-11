@@ -1,446 +1,287 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { api, json, type User, type Encounter, type Round, type Recording, type Job,
-  type Transcript, type Review, type Suggestion, type RuntimeConfig } from './api'
-import { prepareCapture, type Capture } from './audio/recorder'
-import { ChunkUploader, type UploadProgress } from './audio/uploader'
-import AudioPlayback from './audio/AudioPlayback.vue'
-import CompletionWorkbench from './completion/CompletionWorkbench.vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { api, type Encounter } from './api'
+import type { ClinicalDocument, DocumentConfirmation } from './completion/types'
+import { useWorkspace } from './workstation/useWorkspace'
+import Icon from './workstation/Icon.vue'
+import RoundWorkbench from './workstation/RoundWorkbench.vue'
 
-const user = ref<User | null>(null)
-const username = ref('doctor')
-const password = ref('')
-const config = ref<RuntimeConfig>()
-const message = ref('')
-const query = ref('')
-const patients = ref<Encounter[]>([])
-const total = ref(0)
-const offset = ref(0)
-const patient = ref<Encounter>()
-const rounds = ref<Round[]>([])
-const currentRound = ref<Round>()
-const recordings = ref<Recording[]>([])
-const currentRecording = ref<Recording>()
-const jobs = ref<Job[]>([])
-const transcripts = ref<Transcript[]>([])
-const transcript = ref<Transcript>()
-const review = ref<Review>()
-const draft = ref('')
-const decisions = ref<{ suggestion_id: string; status: 'accepted' | 'rejected' }[]>([])
-const acknowledged = ref<string[]>([])
-const authBusy = ref(false)
-const busy = ref(false)
-const phase = ref('idle')
-const elapsed = ref(0)
-const progress = ref<UploadProgress>({ savedBytes: 0, savedChunks: 0, pendingBytes: 0, error: '' })
-const audio = ref<InstanceType<typeof AudioPlayback>>()
-const dirty = computed(() => Boolean(review.value && (draft.value !== review.value.text || decisions.value.length)))
-const documentDirty = ref(false)
-const locked = computed(() => phase.value !== 'idle' || dirty.value || documentDirty.value || busy.value)
-const canConfirm = computed(() => review.value?.revision_id && !dirty.value && !review.value.confirmation
-  && review.value.changes.every(change => acknowledged.value.includes(change.id)))
-let capture: Capture | undefined
-let uploader: ChunkUploader | undefined
-let finalManifest: { chunks: number; duration_ms: number } | undefined
-let committing = false
-let heartbeatTimer: ReturnType<typeof setInterval> | undefined
-let elapsedTimer: ReturnType<typeof setInterval> | undefined
-let pollTimer: ReturnType<typeof setTimeout> | undefined
-let viewGeneration = 0
-const kb = (bytes: number) => `${(bytes / 1024).toFixed(1)} KB`
-const time = (ms: number) => `${Math.floor(ms / 60000).toString().padStart(2, '0')}:${Math.floor(ms % 60000 / 1000).toString().padStart(2, '0')}`
-const date = (timestamp: number) => new Date(timestamp * 1000).toLocaleString('zh-CN')
-const status: Record<string, string> = {
-  queued: '排队中', processing: '处理中', completed: '已完成', failed: '失败',
-  recording: '采集中', interrupted: '采集中断', stopped: '采集已停止', aborted: '已放弃',
-  receiving: '上传未提交', complete: '上传已提交', ready: '音频校验完成', pending: '等待音频',
-  preparing: '准备中', stopping: '停止采集中', uploading: '正在保存', retry: '等待重试', idle: '空闲',
-  purged: '音频已按保留策略清理',
-  purge_pending: '音频清理中',
+const workspace = useWorkspace()
+const { ready, user, username, password, config, message, query, patients, total, offset, patient,
+  rounds, currentRound, locked, phase, dirty, authBusy, busy, documentDirty, perform } = workspace
+const workbench = ref<InstanceType<typeof RoundWorkbench>>()
+const readerDocument = ref<ClinicalDocument | null>(null)
+const historyDocument = ref<ClinicalDocument | null>(null)
+const readerType = ref('rounds')
+const preview = ref<DocumentConfirmation | null>(null)
+const dockCollapsed = ref(sessionStorage.getItem('neuronote-dock-collapsed') === 'true')
+const dockWide = ref(sessionStorage.getItem('neuronote-dock-wide') === 'true')
+const fontSize = ref(sessionStorage.getItem('neuronote-font') ?? '15')
+const infoDialog = ref<HTMLDialogElement>()
+const infoType = ref('about')
+const connection = ref('正在检查')
+const showToast = ref(false)
+const reauthDialog = ref<HTMLDialogElement>()
+const reauthOpen = ref(false)
+let toastTimer: ReturnType<typeof setTimeout> | undefined
+let readerGeneration = 0
+const typeNames: Record<string, string> = { rounds: '日常病程记录', admission: '入院记录', transfer: '转科记录', discharge: '出院记录' }
+const readerTitle = computed(() => typeNames[readerType.value] ?? '日常病程记录')
+const historyText = computed(() => historyDocument.value?.sections.map(s => s.title + '：' + (s.text || '［未记录］')).join('\n') ?? '')
+const historyTime = computed(() => historyDocument.value ? '保存于 ' + workspace.date(historyDocument.value.updated_at ?? 0) : '')
+const contextLocked = computed(() => locked.value || authBusy.value)
+const date = (value: number) => new Date(value * 1000).toLocaleString('zh-CN')
+function age(birth: string) {
+  const born = new Date(birth)
+  if (!Number.isFinite(born.getTime())) return '年龄未提供'
+  const now = new Date()
+  let years = now.getFullYear() - born.getFullYear()
+  if (now.getMonth() < born.getMonth() || (now.getMonth() === born.getMonth() && now.getDate() < born.getDate())) years--
+  return Math.max(0, years) + ' 岁'
 }
-
-async function perform(action: () => Promise<void>) {
-  if (busy.value) return
-  busy.value = true; message.value = ''
-  try { await action() } catch (error) { message.value = (error as Error).message }
-  finally { busy.value = false }
-}
-
-async function login() {
-  authBusy.value = true
-  try {
-    const loggedIn = await api<User>('/auth/login', json('POST', { username: username.value, password: password.value }))
-    if (user.value && user.value.id !== loggedIn.id && phase.value !== 'idle') {
-      message.value = '当前待上传录音属于其他账号，请重新登录原账号'; return
-    }
-    user.value = loggedIn; password.value = ''; message.value = ''
-    await loadPatients()
-    if (phase.value === 'idle') await recoverPointer()
-  } catch (error) { message.value = (error as Error).message }
-  finally { authBusy.value = false }
-}
-
-async function logout() {
-  await api('/auth/logout', { method: 'POST' })
-  user.value = null; patient.value = undefined; rounds.value = []; recordings.value = []
-  currentRound.value = undefined; resetRecordingView()
-}
-
-async function loadPatients(reset = false) {
-  if (reset) offset.value = 0
-  const result = await api<{ items: Encounter[]; total: number }>(`/encounters?q=${encodeURIComponent(query.value)}&offset=${offset.value}&limit=20`)
-  patients.value = result.items; total.value = result.total
-}
-
-function resetRecordingView() {
-  viewGeneration++
-  currentRecording.value = undefined; jobs.value = []; transcripts.value = []
-  transcript.value = undefined; review.value = undefined; draft.value = ''
-  decisions.value = []; acknowledged.value = []
-}
-
-async function selectPatient(selected: Encounter) {
-  patient.value = selected; currentRound.value = undefined; recordings.value = []
-  resetRecordingView()
-  rounds.value = await api<Round[]>(`/encounters/${selected.id}/rounds`)
-  if (rounds.value[0]) await selectRound(rounds.value[0])
-}
-
-async function newRound() {
+async function loadReader() {
+  const generation = ++readerGeneration
+  readerDocument.value = null; historyDocument.value = null
   if (!patient.value) return
-  const key = crypto.randomUUID()
-  const item = await api<Round>('/rounds', json('POST', { encounter_id: patient.value.id, client_key: key }))
-  rounds.value.unshift(item)
-  await selectRound(item)
-}
-
-async function selectRound(item: Round) {
-  resetRecordingView(); currentRound.value = item
-  recordings.value = await api<Recording[]>(`/rounds/${item.id}/recordings`)
-  if (recordings.value.length) await selectRecording(recordings.value.at(-1)!)
-}
-
-async function selectRecording(item: Recording) {
-  resetRecordingView(); currentRecording.value = item
-  await refreshRecording()
-}
-
-async function refreshRecording() {
-  const selected = currentRecording.value
-  const generation = viewGeneration
-  if (!selected) return
-  const [latest, taskList, versions] = await Promise.all([
-    api<Recording>(`/recordings/${selected.id}`),
-    api<Job[]>(`/recordings/${selected.id}/jobs`),
-    api<Transcript[]>(`/recordings/${selected.id}/transcripts`),
+  const encounterId = patient.value.id
+  const type = readerType.value
+  const list = await api<{ id: string; document_type: string; round_id: string | null; updated_at: number }[]>('/encounters/' + encounterId + '/documents')
+  if (generation !== readerGeneration || patient.value?.id !== encounterId) return
+  const roundTime = (id: string | null, fallback: number) => {
+    const item = rounds.value.find(r => r.id === id)
+    return item?.occurred_at ?? item?.created_at ?? fallback
+  }
+  const cutoff = currentRound.value?.occurred_at ?? currentRound.value?.created_at ?? Infinity
+  const history = list.filter(d => d.document_type === 'rounds' && d.round_id !== currentRound.value?.id
+    && roundTime(d.round_id, d.updated_at) <= cutoff)
+    .sort((a, b) => roundTime(b.round_id, b.updated_at) - roundTime(a.round_id, a.updated_at))[0]
+  const latest = type === 'rounds' ? history : list.find(d => d.document_type === type)
+  const [loaded, previous] = await Promise.all([
+    latest ? api<ClinicalDocument>('/documents/' + latest.id) : Promise.resolve(null),
+    history && history.id !== latest?.id ? api<ClinicalDocument>('/documents/' + history.id) : Promise.resolve(null),
   ])
-  if (generation !== viewGeneration) return
-  currentRecording.value = latest; jobs.value = taskList; transcripts.value = versions
-  recordings.value = recordings.value.map(item => item.id === latest.id ? latest : item)
-  if (!transcript.value && versions[0]) await loadReview(versions[0])
-}
-
-async function loadReview(version: Transcript) {
-  const generation = viewGeneration
-  const loaded = await api<Review>(`/transcripts/${version.id}/review`)
-  if (generation !== viewGeneration) return
-  transcript.value = version; review.value = loaded; draft.value = loaded.text
-  acknowledged.value = []; decisions.value = []
-}
-
-async function startRecording() {
-  if (!currentRound.value || !config.value) return
-  phase.value = 'preparing'; finalManifest = undefined
-  progress.value = { savedBytes: 0, savedChunks: 0, pendingBytes: 0, error: '' }; elapsed.value = 0
-  const failCapture = (reason: string) => {
-    message.value = reason
-    if (phase.value === 'recording') void stopRecording()
-  }
-  try {
-    // Prepare microphone/encoder before creating the server recording. A denied mic creates no empty segment.
-    capture = await prepareCapture(data => uploader!.enqueue(data), failCapture, config.value.max_recording_seconds)
-    const item = await api<Recording>('/recordings', json('POST', {
-      round_id: currentRound.value.id, client_key: crypto.randomUUID(), codec: 'opus', bitrate: 64000,
-      application: 'voip', channels: 1, format: 'ogg',
-    }))
-    resetRecordingView(); currentRecording.value = item
-    recordings.value.push(item)
-    sessionStorage.setItem('mrc-pending-id', item.id)
-    uploader = new ChunkUploader(item.id, config.value.max_pending_bytes,
-      value => { progress.value = value }, failCapture)
-    capture.start(); phase.value = 'recording'
-    elapsedTimer = setInterval(() => { elapsed.value = capture?.duration_ms() ?? elapsed.value }, 500)
-    heartbeatTimer = setInterval(async () => {
-      try {
-        const result = await api<{ remaining_seconds: number }>(`/recordings/${item.id}/heartbeat`, { method: 'POST' })
-        if (result.remaining_seconds <= 1) failCapture('已达到录音时间上限，正在停止')
-      } catch (error) {
-        if ((error as { status?: number }).status === 409) failCapture((error as Error).message)
-        else message.value = '连接暂时中断；请查看已保存量，恢复连接后会重试上传'
-      }
-    }, 20000)
-  } catch (error) {
-    await capture?.close(); capture = undefined; phase.value = 'idle'
-    message.value = (error as Error).message
+  if (generation === readerGeneration && patient.value?.id === encounterId) {
+    readerDocument.value = loaded
+    historyDocument.value = history?.id === latest?.id ? loaded : previous
   }
 }
-
-async function stopRecording() {
-  if (!capture || phase.value !== 'recording') return
-  phase.value = 'stopping'
-  clearInterval(heartbeatTimer); clearInterval(elapsedTimer)
-  try {
-    finalManifest = await capture.stop(); elapsed.value = finalManifest.duration_ms
-    capture = undefined; phase.value = 'uploading'
-    // Capture stop is persisted even if the remaining audio upload is offline.
+async function refreshReader() {
+  try { await loadReader() } catch (error) { message.value = '阅读资料刷新失败：' + (error as Error).message }
+}
+async function saveWorkspace() {
+  if (!workbench.value) throw new Error('暂无可保存的本次记录，请先新建记录')
+  await workbench.value?.save()
+  message.value = '当前输入与病历草稿已保存到服务器'
+}
+async function choosePatient(value: Encounter) {
+  if (phase.value !== 'idle' || dirty.value) throw new Error('请先停止并提交录音，保存转写修订后再切换患者')
+  await workbench.value?.save()
+  preview.value = null; readerDocument.value = null; historyDocument.value = null; readerGeneration++
+  await workspace.selectPatient(value)
+  sessionStorage.setItem('neuronote-patient-' + user.value!.id, value.id)
+  await loadReader()
+}
+async function chooseRound(id: string) {
+  if (phase.value !== 'idle' || dirty.value) throw new Error('请先提交录音并保存转写修订后再切换查房')
+  await workbench.value?.save()
+  let item = rounds.value.find(r => r.id === id)
+  if (!item) item = await api('/rounds/' + id)
+  if (!item || item.encounter_id !== patient.value?.id) throw new Error('查房上下文不匹配')
+  preview.value = null
+  await workspace.selectRound(item)
+  await loadReader()
+}
+async function newRecord() {
+  if (phase.value !== 'idle' || dirty.value) throw new Error('请先提交录音并保存转写修订后再新建记录')
+  await workbench.value?.save()
+  preview.value = null
+  await workspace.newRound()
+  await loadReader()
+  dockCollapsed.value = false
+}
+async function chooseDocument(type: string) {
+  readerType.value = type; preview.value = null
+  await loadReader()
+}
+async function login() {
+  await workspace.login()
+  if (user.value) { reauthDialog.value?.close(); reauthOpen.value = false }
+}
+async function logout() {
+  if (phase.value !== 'idle' || dirty.value) throw new Error('请先提交录音并保存转写修订后再退出')
+  await workbench.value?.save()
+  await workspace.logout()
+  readerDocument.value = null; historyDocument.value = null; preview.value = null; reauthDialog.value?.close(); reauthOpen.value = false
+}
+function openReauth() {
+  if (!user.value) return
+  username.value = user.value.username; reauthOpen.value = true
+  nextTick(() => reauthDialog.value?.showModal())
+}
+async function openInfo(type: string) {
+  infoType.value = type
+  infoDialog.value?.showModal()
+  if (type === 'connection') {
+    connection.value = '正在检查'
     try {
-      await api(`/recordings/${currentRecording.value!.id}/stop`, json('POST', {
-        expected_chunks: finalManifest.chunks, duration_ms: finalManifest.duration_ms,
-      }))
-    } catch (error) { message.value = `采集已停止，待连接恢复后提交：${(error as Error).message}` }
-    void commitUpload()
-  } catch (error) {
-    capture = undefined; phase.value = 'retry'
-    message.value = `录音未完整结束：${(error as Error).message}。请放弃中断段后重新录音`
+      await api('/health/ready')
+      connection.value = '服务连接正常'
+    } catch (error) { connection.value = (error as Error).message }
   }
 }
-
-async function commitUpload() {
-  if (committing || !finalManifest || !currentRecording.value) return
-  committing = true; phase.value = 'uploading'
-  const recordingId = currentRecording.value.id
-  try {
-    await uploader!.drained()
-    await api(`/recordings/${recordingId}/stop`, json('POST', {
-      expected_chunks: finalManifest.chunks, duration_ms: finalManifest.duration_ms,
-    }))
-    await api(`/recordings/${recordingId}/complete`, { method: 'POST' })
-    sessionStorage.removeItem('mrc-pending-id')
-    uploader!.dispose(); uploader = undefined; phase.value = 'idle'
-    message.value = '音频已完整提交，转写在后台排队；可以选择下一位患者'
-    await refreshRecording()
-  } catch (error) { phase.value = 'retry'; message.value = (error as Error).message }
-  finally { committing = false }
+function showPreview(value: DocumentConfirmation) {
+  if (value.patient_context.encounter_id !== patient.value?.id) { message.value = '确认版不属于当前患者'; return }
+  preview.value = value; readerType.value = 'rounds'
+  message.value = '左侧显示服务器确认版，尚未写回医院'
 }
-
-function retryUpload() { uploader?.retry(); void commitUpload() }
-
-async function recoverPointer() {
-  const recordingId = sessionStorage.getItem('mrc-pending-id')
-  if (!recordingId) return
-  try {
-    const recording = await api<Recording>(`/recordings/${recordingId}`)
-    const encounter = await api<Encounter>(`/encounters/${recording.encounter_id}`)
-    await selectPatient(encounter)
-    const itemRound = rounds.value.find(item => item.id === recording.round_id)
-    if (itemRound) await selectRound(itemRound)
-    await selectRecording(recording)
-    if (recording.upload_state === 'complete' || recording.capture_state === 'aborted') {
-      sessionStorage.removeItem('mrc-pending-id'); return
-    }
-    const manifest = await api<{ bytes: number; received: number[] }>(`/recordings/${recordingId}/manifest`)
-    progress.value = { savedBytes: manifest.bytes, savedChunks: manifest.received.length, pendingBytes: 0, error: '' }
-    message.value = `检测到中断录音，服务器已收到 ${kb(manifest.bytes)}。页面刷新前未提交的内容无法恢复`
-  } catch (error) { message.value = (error as Error).message }
+function printDocument() {
+  if (preview.value) { window.print(); return }
+  workbench.value?.printCurrent()
+  if (!workbench.value) message.value = '请先创建病历并确认版本'
 }
-
-async function retryRecovered() {
-  if (!currentRecording.value?.expected_chunks) return
-  await api(`/recordings/${currentRecording.value.id}/complete`, { method: 'POST' })
-  sessionStorage.removeItem('mrc-pending-id'); await refreshRecording()
+function setFont() { sessionStorage.setItem('neuronote-font', fontSize.value) }
+function toggleDock() {
+  dockCollapsed.value = !dockCollapsed.value
+  sessionStorage.setItem('neuronote-dock-collapsed', String(dockCollapsed.value))
 }
-
-async function abortInterrupted() {
-  if (!currentRecording.value) return
-  await api(`/recordings/${currentRecording.value.id}/abort`, { method: 'POST' })
-  uploader?.dispose(); uploader = undefined; capture = undefined; finalManifest = undefined; phase.value = 'idle'
-  sessionStorage.removeItem('mrc-pending-id'); await refreshRecording()
-  message.value = '中断录音已放弃，可手动开始新录音段'
+function toggleWidth() {
+  dockWide.value = !dockWide.value
+  sessionStorage.setItem('neuronote-dock-wide', String(dockWide.value))
 }
-
-async function completeRound() {
-  if (!currentRound.value) return
-  currentRound.value = await api<Round>(`/rounds/${currentRound.value.id}/complete`, { method: 'POST' })
-  const existing = rounds.value.find(item => item.id === currentRound.value!.id)
-  if (existing) existing.status = currentRound.value.status
-}
-
-async function retranscribe() {
-  if (!currentRecording.value) return
-  await api(`/recordings/${currentRecording.value.id}/transcribe`, { method: 'POST' }); await refreshRecording()
-}
-
-function decide(suggestion: Suggestion, accepted: boolean) {
-  if (accepted) {
-    const first = draft.value.indexOf(suggestion.original)
-    if (first < 0 || first !== draft.value.lastIndexOf(suggestion.original)) {
-      message.value = '文本位置已变化或有多处相同术语，请人工编辑后再接受建议'; return
-    }
-    draft.value = draft.value.slice(0, first) + suggestion.replacement + draft.value.slice(first + suggestion.original.length)
+function saveShortcut(event: KeyboardEvent) {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+    event.preventDefault()
+    if (user.value && !busy.value) void perform(saveWorkspace)
   }
-  decisions.value = decisions.value.filter(item => item.suggestion_id !== suggestion.id)
-  decisions.value.push({ suggestion_id: suggestion.id, status: accepted ? 'accepted' : 'rejected' })
-  acknowledged.value = []
 }
-
-async function saveReview() {
-  if (!review.value || !transcript.value) return
-  const result = await api<Review>(`/transcripts/${transcript.value.id}/review`, json('PUT', {
-    expected_revision: review.value.revision, text: draft.value, decisions: decisions.value,
-  }))
-  review.value = result; draft.value = result.text; acknowledged.value = []; decisions.value = []
-  message.value = '修订已保存，请核对本版本的差异后确认'
-}
-
-async function confirmReview() {
-  if (!review.value || !transcript.value) return
-  review.value = await api<Review>(`/transcripts/${transcript.value.id}/confirm`, json('POST', {
-    revision_id: review.value.revision_id, acknowledged_change_ids: acknowledged.value,
-  }))
-  message.value = '当前修订版本已确认'
-}
-
-function seek(seconds: number) {
-  void audio.value?.seek(seconds)
-}
-
-function warnClose(event: BeforeUnloadEvent) {
-  if (phase.value !== 'idle' || dirty.value || documentDirty.value) { event.preventDefault(); event.returnValue = '' }
-}
-
-function visibilityChange() {
-  if (document.hidden && phase.value === 'recording') { message.value = '页面已切到后台，正在结束并保存当前录音段'; void stopRecording() }
-}
-
-async function poll() {
-  try { if (user.value && currentRecording.value && phase.value === 'idle' && !busy.value) await refreshRecording() }
-  catch { /* Foreground actions show failures; background polling retries without overwriting the draft. */ }
-  pollTimer = setTimeout(() => void poll(), 8000 + Math.random() * 3000)
-}
-
-onMounted(async () => {
-  window.addEventListener('beforeunload', warnClose)
-  document.addEventListener('visibilitychange', visibilityChange)
-  try {
-    config.value = await api<RuntimeConfig>('/config')
-    user.value = await api<User>('/auth/me').catch(() => null)
-    if (user.value) { await loadPatients(); await recoverPointer() }
-  } catch (error) { message.value = (error as Error).message }
-  void poll()
+watch(message, value => {
+  if (!value) { showToast.value = false; return }
+  showToast.value = true; clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => { showToast.value = false }, 6500)
 })
-onUnmounted(() => {
-  clearInterval(heartbeatTimer); clearInterval(elapsedTimer); clearTimeout(pollTimer)
-  window.removeEventListener('beforeunload', warnClose)
-  document.removeEventListener('visibilitychange', visibilityChange)
-  uploader?.dispose(); void capture?.close()
+watch([ready, user], async ([isReady, loggedIn]) => {
+  if (!isReady || !loggedIn || patient.value || !patients.value.length) return
+  const id = sessionStorage.getItem('neuronote-patient-' + loggedIn.id)
+  const selected = patients.value.find(p => p.id === id) ?? patients.value[0]!
+  await perform(() => choosePatient(selected))
 })
+watch(patients, async list => {
+  if (ready.value && user.value && !patient.value && list.length && !busy.value) {
+    const id = sessionStorage.getItem('neuronote-patient-' + user.value.id)
+    await perform(() => choosePatient(list.find(p => p.id === id) ?? list[0]!))
+  }
+})
+onMounted(() => window.addEventListener('keydown', saveShortcut))
+onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydown', saveShortcut) })
 </script>
 
 <template>
-  <main>
-    <h1>患者与查房录音测试台</h1>
-    <p>Opus · 64 kbps · 单声道 · 语音优化。切到后台会结束当前录音段。</p>
-    <p v-if="config?.asr_provider === 'demo'" class="notice">演示转写模式：输出为测试文本。真实识别需启用本地 Qwen3-ASR。</p>
-    <form @submit.prevent="login">
-      <label>账号 <input v-model="username" autocomplete="username" required :disabled="authBusy"></label>
-      <label>密码 <input v-model="password" type="password" autocomplete="current-password" required :disabled="authBusy"></label>
-      <button :disabled="authBusy">{{ user ? '续登录' : '登录' }}</button>
-      <button v-if="user" type="button" :disabled="locked" @click="perform(logout)">退出</button>
-    </form>
-    <p v-if="user">{{ user.name }} / {{ user.department }}</p>
-    <p v-if="config?.asr_provider === 'demo' && !user">测试账号 doctor；密码 demo-change-me（先运行演示数据导入）。</p>
-    <p role="status" aria-label="操作提示" class="message">{{ message }}</p>
-
-    <template v-if="user">
-      <fieldset>
-        <legend>患者工作台</legend>
-        <form @submit.prevent="perform(() => loadPatients(true))">
-          <label>检索姓名、住院号或床位 <input v-model="query" maxlength="80"></label>
-          <button :disabled="busy">查询</button>
-        </form>
-        <table><thead><tr><th>床位</th><th>患者</th><th>住院号</th><th>科室</th><th></th></tr></thead>
-          <tbody><tr v-for="item in patients" :key="item.id">
-            <td>{{ item.ward }} / {{ item.bed }}</td><td>{{ item.name }}</td><td>{{ item.hospital_no }}</td><td>{{ item.department }}</td>
-            <td><button :disabled="locked" @click="perform(() => selectPatient(item))">选择 {{ item.name }}</button></td>
-          </tr></tbody>
-        </table>
-        <p>共 {{ total }} 人
-          <button :disabled="busy || offset === 0" @click="offset -= 20; perform(() => loadPatients())">上一页</button>
-          <button :disabled="busy || offset + 20 >= total" @click="offset += 20; perform(() => loadPatients())">下一页</button>
-        </p>
-      </fieldset>
-
-      <fieldset v-if="patient">
-        <legend>录音工作台</legend>
-        <p><strong>当前患者：{{ patient.name }} · {{ patient.hospital_no }} · {{ patient.bed }} 床</strong></p>
-        <p>{{ patient.sex }} / {{ patient.birth_date }} / 住院 {{ patient.admitted_at }} / 最近同步 {{ date(patient.synced_at) }}</p>
-        <button :disabled="locked" @click="perform(newRound)">新建查房</button>
-        <label>本次查房
-          <select :value="currentRound?.id ?? ''" :disabled="locked" @change="perform(() => selectRound(rounds.find(item => item.id === ($event.target as HTMLSelectElement).value)!))">
-            <option disabled value="">请选择</option><option v-for="item in rounds" :key="item.id" :value="item.id">{{ date(item.created_at) }} / {{ item.status === 'open' ? '进行中' : '已结束' }}</option>
-          </select>
-        </label>
-        <button :disabled="locked || currentRound?.status !== 'open' || currentRound.owner_id !== user.id" @click="perform(completeRound)">完成查房</button>
-        <hr>
-        <button :disabled="locked || currentRound?.status !== 'open' || currentRound.owner_id !== user.id" @click="startRecording">开始录音</button>
-        <button :disabled="phase !== 'recording'" @click="stopRecording">停止录音</button>
-        <span> {{ status[phase] }} / {{ time(elapsed) }}</span>
-        <p>服务器已保存 {{ kb(progress.savedBytes) }} / {{ progress.savedChunks }} 块；本页待上传 {{ kb(progress.pendingBytes) }}</p>
-        <p v-if="progress.error">{{ progress.error }}</p>
-        <button v-if="phase === 'retry' || (phase === 'uploading' && progress.error)" @click="retryUpload">重试上传</button>
-        <button v-if="phase === 'retry' && !finalManifest" @click="perform(abortInterrupted)">放弃中断段</button>
-        <p v-if="phase !== 'idle'">录音绑定当前患者。请保留页面，刷新会丢失尚未上传的缓存。</p>
-        <ul><li v-for="item in recordings" :key="item.id">
-          <button :disabled="locked" @click="perform(() => selectRecording(item))">录音 {{ date(item.created_at) }}</button>
-          {{ status[item.capture_state] ?? item.capture_state }} / {{ status[item.upload_state] ?? item.upload_state }}
-        </li></ul>
-      </fieldset>
-
-      <fieldset v-if="currentRecording">
-        <legend>录音状态与转写核对</legend>
-        <p>{{ status[currentRecording.capture_state] }} / {{ status[currentRecording.upload_state] }} / {{ status[currentRecording.audio_state] }}</p>
-        <template v-if="phase === 'idle' && currentRecording.upload_state !== 'complete' && currentRecording.capture_state !== 'aborted'">
-          <button :disabled="busy || !currentRecording.expected_chunks" @click="perform(retryRecovered)">检查并提交已上传音频</button>
-          <button :disabled="busy" @click="perform(abortInterrupted)">放弃中断录音</button>
-        </template>
-        <AudioPlayback v-if="currentRecording.audio_state === 'ready'" :key="currentRecording.id" ref="audio" :recording-id="currentRecording.id"></AudioPlayback>
-        <button :disabled="locked" @click="perform(refreshRecording)">刷新状态</button>
-        <button :disabled="locked || currentRecording.upload_state !== 'complete' || jobs.some(job => ['queued', 'processing'].includes(job.status))" @click="perform(retranscribe)">重新转写</button>
-        <ul><li v-for="job in jobs" :key="job.id">任务 v{{ job.generation }}：{{ status[job.status] }} / 尝试 {{ job.attempts }} {{ job.error }}</li></ul>
-
-        <template v-if="transcript && review">
-          <label>原始识别版本
-            <select :value="transcript.id" :disabled="dirty || busy" @change="perform(() => loadReview(transcripts.find(item => item.id === ($event.target as HTMLSelectElement).value)!))">
-              <option v-for="version in transcripts" :key="version.id" :value="version.id">v{{ version.version }} {{ version.model }}</option>
-            </select>
-          </label>
-          <p v-if="transcript.is_demo" class="notice">当前为演示文本，请回听录音。演示输出不代表实际识别结果。</p>
-          <p>{{ transcript.model_version }}</p>
-          <div class="columns">
-            <label>ASR 原始文本<textarea :value="transcript.text" readonly rows="9"></textarea></label>
-            <label>人工修订（当前 v{{ review.revision }}）<textarea v-model="draft" rows="9" @input="acknowledged = []"></textarea></label>
-          </div>
-          <p>点击片段回听：<button v-for="(segment, index) in transcript.segments" :key="index" :disabled="!audio?.ready" @click="seek(segment.start)">{{ segment.start.toFixed(1) }} 秒 {{ segment.text }}</button></p>
-          <ul><li v-for="suggestion in review.suggestions" :key="suggestion.id">
-            {{ suggestion.original }} → {{ suggestion.replacement }}；{{ suggestion.basis }} / {{ suggestion.status }}
-            <template v-if="suggestion.status === 'pending' && !decisions.some(item => item.suggestion_id === suggestion.id)">
-              <button :disabled="busy" @click="decide(suggestion, true)">接受</button><button :disabled="busy" @click="decide(suggestion, false)">拒绝</button>
-            </template>
-          </li></ul>
-          <button :disabled="busy" @click="perform(saveReview)">保存修订</button>
-          <button :disabled="busy || !canConfirm" @click="perform(confirmReview)">确认当前版本</button>
-          <button :disabled="busy" @click="perform(() => loadReview(transcript!))">重新加载并丢弃本页未保存修改</button>
-          <p>{{ dirty ? '有未保存修改，请先保存' : review.confirmation ? '此修订版本已确认' : '待核对确认' }}</p>
-          <ul><li v-for="change in review.changes" :key="change.id">
-            <label><input v-model="acknowledged" type="checkbox" :value="change.id" :disabled="dirty || Boolean(review.confirmation)">已回听并确认：{{ change.before || '（新增）' }} → {{ change.after || '（删除）' }} [{{ change.risks.join('、') }}]</label>
-          </li></ul>
-          <p v-if="review.changes.length">第一版要求逐项确认所有文本修改。</p>
-          <p>已保存修订：{{ review.history.map(item => `v${item.number}`).join('、') || '暂无' }}</p>
-        </template>
-      </fieldset>
-      <CompletionWorkbench v-if="patient" :key="`${user.id}/${patient.id}`" :encounter-id="patient.id"
-        :round-id="currentRound?.id" :confirmed-revision-id="review?.confirmation ? review.revision_id : null"
-        :provider="config?.text_model_provider ?? 'template'" @dirty="documentDirty = $event" />
-    </template>
-  </main>
+  <a class="skip-link" href="#round-input">跳至助手录入区</a>
+  <header class="emr-header"><div class="emr-name"><Icon name="files" /><strong>住院电子病历工作站</strong><span class="simulation">本地测试环境 · 院内接口待接入</span></div>
+    <div class="header-actions"><button @click="openInfo('connection')">接入状态</button><button @click="openInfo('about')">产品说明</button>
+      <button v-if="user" class="doctor-name" @click="openReauth">{{ user.name }} / {{ user.department }}</button></div>
+  </header>
+  <div class="emr-ribbon"><div class="emr-tabs"><span>系统</span><strong>病历书写</strong><span>住院管理</span><span>临床路径</span><span>查询</span></div>
+    <div class="emr-tools"><div><button id="save-demo" :disabled="!workbench || busy || phase !== 'idle'" @click="perform(saveWorkspace)"><Icon name="check" />保存草稿</button>
+      <button id="print-paper" :disabled="!patient || busy" @click="printDocument"><Icon name="files" />打印文书</button></div>
+      <div class="format-tools"><span>宋体</span><span>正文</span><b>B</b><i>I</i><u>U</u><span>段落</span></div>
+      <span class="ribbon-note">原文保留，助手草稿单独核对</span></div>
+  </div>
+  <div id="clinical-layout" class="clinical-layout" :class="{ 'dock-wide': dockWide, 'dock-collapsed': dockCollapsed }">
+    <aside class="patient-navigation" aria-label="患者与病历目录">
+      <div class="panel-title">患者导航<span>授权患者 · {{ total }} 人</span></div>
+      <form class="patient-search" @submit.prevent="perform(() => workspace.loadPatients(true))">
+        <input v-model="query" aria-label="检索姓名、住院号或床位" placeholder="姓名 / 住院号 / 床位" maxlength="80" :disabled="!user || busy">
+        <button aria-label="查询患者" :disabled="!user || busy"><Icon name="search" /></button>
+      </form>
+      <div id="case-grid" class="patient-list">
+        <button v-for="item in patients" :key="item.id" class="patient-card" :class="{ selected: patient?.id === item.id }" :aria-pressed="patient?.id === item.id"
+          :aria-label="'选择 ' + item.name" :disabled="contextLocked" @click="perform(() => choosePatient(item))">
+          <span class="patient-bed">{{ item.bed }}<small>床</small></span><span><strong>{{ item.name }}</strong><small>{{ item.sex }} · {{ age(item.birth_date) }} / {{ item.department }}</small></span>
+        </button>
+      </div>
+      <p v-if="user && !patients.length" class="navigation-empty">未找到授权患者</p>
+      <div v-if="total > 20" class="patient-pagination"><button :disabled="busy || offset === 0" @click="offset -= 20; perform(() => workspace.loadPatients())">上一页</button>
+        <button :disabled="busy || offset + 20 >= total" @click="offset += 20; perform(() => workspace.loadPatients())">下一页</button></div>
+      <div class="panel-title document-heading">病历目录</div>
+      <nav class="document-tree"><div class="tree-root">住院病历</div>
+        <button v-for="type in ['admission','rounds','discharge','transfer']" :key="type" :class="{ active: readerType === type }" :disabled="!patient || busy"
+          @click="perform(() => chooseDocument(type))"><Icon name="files" />{{ type === 'rounds' ? '病程记录' : typeNames[type] }}</button>
+        <button :disabled="!workbench || busy" @click="perform(() => workbench!.openVersions())"><Icon name="clock" />助手确认版本</button>
+      </nav>
+      <div class="navigation-bottom"><p>资料时间与来源<br>在核对时分别查看</p><button class="text-button" @click="openInfo('preferences')"><Icon name="sliders" />正文阅读字号</button></div>
+    </aside>
+    <main id="main" class="emr-editor"><div class="document-tab"><div><Icon name="files" /><strong id="document-tab-title">{{ readerTitle }}</strong>
+      <span id="emr-patient-tab">{{ patient ? patient.name + ' / ' + patient.bed + '床' : '请选择患者' }}</span></div>
+      <span class="document-origin">{{ preview ? '助手确认版 · 仅预览' : readerDocument ? '已保存资料 · 只读参考' : '模板结构 · 未填写' }}</span></div>
+      <div class="paper-scroll"><article id="medical-paper" class="medical-paper" aria-label="病历文书阅读区">
+        <div class="paper-hospital">医院病历模板 · 本地测试</div><h2>{{ readerTitle }}</h2>
+        <div class="paper-meta"><span>姓名：{{ patient?.name || '未选择' }}</span><span>性别：{{ patient?.sex || '—' }}</span><span>年龄：{{ patient ? age(patient.birth_date) : '—' }}</span>
+          <span>科室：{{ patient?.department || '—' }}</span><span>床号：{{ patient?.bed || '—' }}</span><span>住院号：{{ patient?.hospital_no || '—' }}</span></div>
+        <div class="paper-content" :class="'reader-size-' + fontSize">
+          <template v-if="preview"><div class="paper-preview-label">助手确认版 v{{ preview.revision }} · 预览，未写回医院</div><pre>{{ preview.text }}</pre></template>
+          <template v-else-if="readerDocument"><div class="course-heading"><strong>{{ date(readerDocument.updated_at ?? 0) }}</strong><b>{{ readerTitle }}</b></div>
+            <p v-for="part in readerDocument.sections" :key="part.id"><strong>{{ part.title }}：</strong>{{ part.text || '［本次未记录］' }}</p>
+            <div v-if="readerDocument.pending_note" class="paper-note">未处理事项：{{ readerDocument.pending_note }}</div>
+          </template>
+          <template v-else><div class="course-heading"><strong>{{ currentRound ? date(currentRound.created_at) : '尚无保存资料' }}</strong><b>{{ readerTitle }}</b></div>
+            <p><strong>病情记录：</strong>［尚未提供］</p><p><strong>查体：</strong>［尚未提供］</p><p><strong>诊疗计划：</strong>［尚未提供］</p>
+            <p><strong>本次查房：</strong>请在右侧录入并核对本次事实。</p><div class="paper-note">未获得院内历史病历。空缺信息不会自动补成患者事实。</div>
+          </template>
+        </div><div class="paper-signature">医师签名：［未在医院签署］</div><div class="paper-page">1</div>
+      </article></div>
+      <footer class="emr-status"><span>{{ message || '本地服务已接入，尚未连接医院 HIS / EMR' }}</span><span>文书阅读区 · 100%</span></footer>
+    </main>
+    <aside id="workspace-dialog" class="assistant-dock" :hidden="dockCollapsed" aria-labelledby="workspace-title">
+      <div class="dock-heading"><button class="brand" aria-label="查看智写病历·神外明证品牌说明" @click="openInfo('about')">
+        <img src="/brand.png" alt="智写病历·神外明证 NeuroNote Evidence 明证医工队"></button>
+        <div class="dock-heading-text"><h1 id="workspace-title">病历书写助手</h1><span>当前患者资料 · 服务器保存</span></div>
+        <div class="dock-window-controls"><button id="expand-dock" class="round-control" :aria-label="dockWide ? '恢复助手宽度' : '加宽助手'" @click="toggleWidth"><Icon name="layout" /></button>
+          <button id="close-workspace" class="round-control" aria-label="收起助手" @click="toggleDock"><Icon name="x" /></button></div>
+      </div>
+      <div class="workspace-context"><div><strong id="work-name">{{ patient?.name || '请选择患者' }}</strong>
+        <span id="work-meta">{{ patient ? patient.sex + ' · ' + age(patient.birth_date) + ' · ' + patient.bed + ' 床 / ' + patient.department : '登录后查看授权患者' }}</span></div>
+        <div id="work-ids" class="context-ids">{{ patient ? patient.hospital_no + ' · 就诊 ' + patient.id.slice(0, 8) : '患者上下文未绑定' }}</div>
+        <div class="context-label">{{ patient ? '当前患者已绑定' : '等待患者上下文' }}<span>本地测试环境</span></div>
+        <label v-if="rounds.length" class="round-picker">本次查房<select :value="currentRound?.id" :disabled="contextLocked" @change="perform(() => chooseRound(($event.target as HTMLSelectElement).value))">
+          <option v-for="item in rounds" :key="item.id" :value="item.id">{{ date(item.occurred_at ?? item.created_at) }} · {{ item.status === 'open' ? '进行中' : '已结束' }}{{ item.owner_id !== user?.id ? ' · 只读' : '' }}</option></select></label>
+      </div>
+      <RoundWorkbench v-if="user && patient && currentRound" :key="user.id + '/' + patient.id + '/' + currentRound.id" ref="workbench" :workspace="workspace"
+        :history-text="historyText" :history-time="historyTime" @dirty="documentDirty = $event" @saved="refreshReader" @preview="showPreview"
+        @new-record="perform(newRecord)" @open-round="perform(() => chooseRound($event))" />
+      <template v-else><div class="dock-actions"><button :disabled="!patient || busy" @click="perform(newRecord)"><Icon name="file-plus" />新建本次记录</button></div>
+        <div class="work-steps"><button aria-selected="true"><span>01</span>录入</button><button disabled><span>02</span>核对</button><button disabled><span>03</span>编辑</button><button disabled><span>04</span>确认</button></div>
+        <div class="work-content"><section class="stage"><h2>本次查房输入</h2><p class="section-description">{{ patient ? '新建本次记录后开始录入。' : '登录并选择授权患者后开始查房记录。' }}</p>
+          <label class="field-label">本次查房时间</label><input type="datetime-local" disabled><label class="field-label">口述整理或手工输入</label><textarea rows="10" disabled></textarea></section></div>
+        <div class="work-footer"><div><span class="save-mark"></span>尚未创建记录</div><button class="button button-primary" :disabled="!patient || busy" @click="perform(newRecord)">新建本次记录</button></div>
+      </template>
+    </aside>
+    <button id="reopen-dock" class="dock-reopen" :hidden="!dockCollapsed" aria-label="展开病历书写助手" @click="toggleDock"><img src="/brand.png" alt="智写病历·神外明证"><span>展开助手</span></button>
+  </div>
+  <div v-if="!user" class="auth-backdrop"><section class="auth-card" aria-labelledby="login-title">
+    <img src="/brand.png" alt="智写病历·神外明证"><h2 id="login-title">登录病历工作站</h2><p>使用授权账号访问患者与查房记录。</p>
+    <form @submit.prevent="login"><label>账号<input v-model="username" autocomplete="username" required :disabled="authBusy"></label>
+      <label>密码<input v-model="password" type="password" autocomplete="current-password" required :disabled="authBusy"></label>
+      <button class="button button-primary" :disabled="authBusy">{{ authBusy ? '正在登录' : '登录' }}</button></form>
+    <p v-if="config?.asr_provider === 'demo'" class="input-footnote">测试账号 doctor · 密码 demo-change-me</p>
+    <p v-if="message" role="alert">{{ message }}</p>
+  </section></div>
+  <dialog ref="reauthDialog" class="info-dialog" @close="reauthOpen = false">
+    <template v-if="reauthOpen"><div class="info-heading"><h2>账号与登录会话</h2><button class="round-control" aria-label="关闭账号窗口" @click="reauthDialog?.close()"><Icon name="x" /></button></div>
+      <form class="auth-form" @submit.prevent="login"><label>账号<input v-model="username" readonly autocomplete="username"></label><label>密码<input v-model="password" type="password" required autocomplete="current-password"></label>
+        <button class="button button-primary" :disabled="authBusy">续登录</button><button type="button" class="button button-secondary" :disabled="contextLocked" @click="perform(logout)">退出登录</button></form></template>
+  </dialog>
+  <dialog ref="infoDialog" class="info-dialog" aria-labelledby="info-title">
+    <div class="info-heading"><h2 id="info-title">{{ infoType === 'connection' ? '接口与当前环境' : infoType === 'preferences' ? '正文阅读字号' : '智写病历·神外明证' }}</h2>
+      <button class="round-control" aria-label="关闭说明" @click="infoDialog?.close()"><Icon name="x" /></button></div>
+    <template v-if="infoType === 'connection'"><p>{{ connection }}</p><div class="info-row"><span>身份与患者权限</span><span class="badge badge-blue">{{ user ? '已登录授权账号' : '等待登录' }}</span></div>
+      <div class="info-row"><span>录音编码</span><span class="badge badge-mint">WASM libopus · 64 kbps · 语音优化</span></div><div class="info-row"><span>语音转写</span><span class="badge badge-neutral">{{ config?.asr_provider === 'demo' ? '演示输出' : config?.asr_provider || '未连接' }}</span></div>
+      <div class="info-row"><span>自动补全</span><span class="badge badge-neutral">{{ config?.text_model_provider === 'template' ? '事实模板模式' : 'Responses 文本模型接口' }}</span></div>
+      <div class="info-row"><span>医院 HIS / EMR</span><span class="badge badge-amber">尚未接入</span></div><p>草稿与确认版保存于当前服务。医院签名与写回需要接入院内接口。</p></template>
+    <template v-else-if="infoType === 'preferences'"><p>仅调整阅读区字号，不改变病历内容。</p><label class="settings-row">正文阅读字号<select v-model="fontSize" aria-label="正文阅读字号" @change="setFont">
+      <option value="15">标准 · 15 px</option><option value="17">舒适 · 17 px</option><option value="19">大字 · 19 px</option></select></label></template>
+    <template v-else><img src="/brand.png" alt="智写病历·神外明证 NeuroNote Evidence 明证医工队"><p>将本次录入、录音核对、确认事实、辅助书写和版本导出放在同一工作站。</p>
+      <p>当前采用本地服务与测试患者，确认版不等同于医院签署病历。远程文本模型统一使用 OpenAI Responses 格式。</p></template>
+  </dialog>
+  <div v-if="showToast && message" id="toast" class="toast" role="status" aria-label="操作提示" aria-live="polite">{{ message }}</div>
 </template>

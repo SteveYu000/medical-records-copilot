@@ -1,6 +1,6 @@
 import time
 
-from sqlalchemy import JSON, Float, ForeignKey, String, UniqueConstraint
+from sqlalchemy import JSON, Float, ForeignKey, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, new_id
@@ -19,6 +19,8 @@ class ClinicalDocument(Base):
     sections: Mapped[list] = mapped_column(JSON)
     created_at: Mapped[float] = mapped_column(Float, default=time.time)
     updated_at: Mapped[float] = mapped_column(Float, default=time.time)
+    round_id: Mapped[str | None] = mapped_column(ForeignKey("rounds.id"), index=True)
+    pending_note: Mapped[str] = mapped_column(Text, default="")
 
 
 class DocumentRevision(Base):
@@ -31,3 +33,17 @@ class DocumentRevision(Base):
     sections: Mapped[list] = mapped_column(JSON)
     author_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[float] = mapped_column(Float, default=time.time)
+    pending_note: Mapped[str] = mapped_column(Text, default="")
+
+
+class DocumentConfirmation(Base):
+    __tablename__ = "document_confirmations"
+    __table_args__ = (UniqueConstraint("document_id", "revision"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    document_id: Mapped[str] = mapped_column(ForeignKey("clinical_documents.id"), index=True)
+    revision: Mapped[int] = mapped_column()
+    revision_id: Mapped[str] = mapped_column(ForeignKey("document_revisions.id"))
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[float] = mapped_column(Float, default=time.time)
+    patient_context: Mapped[dict] = mapped_column(JSON)
+    export_text: Mapped[str] = mapped_column(Text)

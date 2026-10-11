@@ -15,6 +15,7 @@ class ManualFactInput(BaseModel):
     polarity: Literal["positive", "negative", "unknown"] = "unknown"
     certainty: Literal["certain", "suspected", "unknown"] = "certain"
     event_state: Literal["observed", "planned", "ordered", "in_progress", "completed", "result", "cancelled"] = "observed"
+    round_id: str | None = None
 
 
 class FactDecisionInput(BaseModel):
@@ -23,6 +24,10 @@ class FactDecisionInput(BaseModel):
 
 class ExtractionInput(BaseModel):
     revision_id: str
+
+
+class TextExtractionInput(BaseModel):
+    expected_revision: int = Field(ge=0)
 
 
 class SnapshotInput(BaseModel):

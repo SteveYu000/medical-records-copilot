@@ -1,6 +1,9 @@
+import time
+from datetime import datetime
+
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
@@ -20,6 +23,12 @@ class RoundInput(BaseModel):
     client_key: str = Field(min_length=1, max_length=80)
 
 
+class RoundTextInput(BaseModel):
+    expected_revision: int = Field(ge=0)
+    text: str = Field(max_length=15000)
+    occurred_at: datetime
+
+
 @router.post("/rounds", status_code=201)
 def create(body: RoundInput, user: User = Depends(current_user), db: Session = Depends(get_db, scope="function")):
     return create_round(db, user, body.encounter_id, body.client_key)
@@ -30,6 +39,35 @@ def history(encounter_id: str, user: User = Depends(current_user), db: Session =
     require_encounter(db, user, encounter_id)
     return list(db.scalars(select(Round).where(Round.encounter_id == encounter_id)
                            .order_by(Round.created_at.desc()).limit(100)))
+
+
+@router.get("/rounds/{round_id}")
+def read(round_id: str, user: User = Depends(current_user), db: Session = Depends(get_db, scope="function")):
+    item = require_round(db, user, round_id)
+    audit(db, user.id, "round_read", "round", item.id)
+    return item
+
+
+@router.put("/rounds/{round_id}/input")
+def save_input(round_id: str, body: RoundTextInput, user: User = Depends(current_user),
+               db: Session = Depends(get_db, scope="function")):
+    item = require_round(db, user, round_id, write=True, lock=True)
+    if item.status != "open":
+        fail(409, "已结束查房不能修改输入，请新建查房")
+    if body.occurred_at.tzinfo is None:
+        fail(422, "查房时间必须包含时区")
+    if item.input_revision != body.expected_revision:
+        fail(409, "查房输入已被修改，请刷新后合并", current_revision=item.input_revision)
+    if item.input_text == body.text and item.occurred_at == body.occurred_at.timestamp():
+        return item
+    changed = db.execute(update(Round).where(Round.id == item.id, Round.input_revision == body.expected_revision)
+        .values(input_text=body.text, occurred_at=body.occurred_at.timestamp(),
+                input_revision=body.expected_revision + 1, updated_at=time.time()))
+    if changed.rowcount != 1:
+        fail(409, "查房输入保存冲突，请刷新后合并")
+    db.refresh(item)
+    audit(db, user.id, "round_input_save", "round", item.id, revision=item.input_revision)
+    return item
 
 
 @router.post("/rounds/{round_id}/complete")

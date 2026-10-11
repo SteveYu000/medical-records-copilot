@@ -2,7 +2,8 @@ export type SectionId = 'subjective' | 'objective' | 'assessment' | 'plan' | 'hi
 export interface Fact {
   id: string; statement: string; section: SectionId; concept: string; status: string;
   subject: string; temporal: string; polarity: string; certainty: string; event_state: string;
-  source: { kind: string; recording_id?: string; text?: string }; is_demo: boolean;
+  source: { kind: string; recording_id?: string; text?: string; round_id?: string; input_revision?: number;
+    line?: number; occurred_at?: number; revision_id?: string }; is_demo: boolean;
 }
 export interface Snapshot { id: string; version: number; facts: Fact[] }
 export interface FactsView { items: Fact[]; version: number; snapshot: Snapshot | null }
@@ -13,6 +14,13 @@ export interface DocSection {
 export interface ClinicalDocument {
   id: string; encounter_id: string; document_type: string; revision: number; snapshot_id: string | null;
   sections: DocSection[]; history: { number: number }[];
+  updated_at?: number;
+  round_id?: string | null; pending_note?: string; confirmation?: DocumentConfirmation | null;
+}
+export interface DocumentConfirmation {
+  id: string; document_id: string; revision: number; revision_id: string; actor_id: string; created_at: number; text: string;
+  patient_context: { encounter_id: string; patient_id: string; name: string; hospital_no: string;
+    department: string; bed: string; occurred_at: number; actor_name: string };
 }
 export interface Context {
   editor_session_id: string; input_seq: number; local_version: number; document_revision: number;
