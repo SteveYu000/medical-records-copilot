@@ -302,6 +302,7 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
                                        doc_id=item.get("doc_id"), heading_path=item.get("heading_path"),
                                        parent_content=item.get("parent_content", "")[:8000],
                                        matched_child_ids=item.get("matched_child_ids", []),
+                                       matched_child_texts=item.get("matched_child_texts", []),
                                        relevance=item["relevance"], relevance_label=item["relevance_label"],
                                        scores=item.get("scores", []), seeds=item.get("seeds", []),
                                        low_confidence=item.get("low_confidence", False)))

@@ -2,7 +2,7 @@
 import { onMounted, ref, watch } from 'vue'
 import {
   decideReasonablenessFinding, getReasonableness, runReasonableness,
-  type ReasonablenessFinding, type ReasonablenessRun,
+  type ReasonablenessFinding, type ReasonablenessGuideline, type ReasonablenessRun,
 } from '../api'
 
 const props = defineProps<{ documentId?: string }>()
@@ -39,6 +39,18 @@ async function execute() {
     info.value = '审查完成 · ' + run.value.grade + ' · ' + run.value.total_score + ' 分'
   } catch (caught) { error.value = (caught as Error).message }
   finally { busy.value = false }
+}
+
+function escapeHtml(value: string) {
+  return value.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string))
+}
+function highlightGuideline(item: ReasonablenessGuideline) {
+  let html = escapeHtml(item.parent_content || '')
+  for (const raw of item.matched_child_texts ?? []) {
+    const fragment = escapeHtml((raw || '').trim())
+    if (fragment) html = html.split(fragment).join('<mark class="rag-hit">' + fragment + '</mark>')
+  }
+  return html
 }
 
 async function decide(finding: ReasonablenessFinding, status: string) {
@@ -92,8 +104,8 @@ onMounted(() => { if (props.documentId) void load() })
         <article v-for="g in run.guidelines" :key="g.id" class="reason-guideline">
           <div class="reason-guideline-head"><span class="badge badge-blue">{{ g.relevance_label }} {{ g.relevance }}</span>
             <span class="badge badge-neutral">{{ g.heading_path || g.doc_id || '指南' }}</span></div>
-          <p class="muted">{{ g.parent_content }}</p>
-          <small v-if="g.matched_child_ids.length" class="muted">命中子块 {{ g.matched_child_ids.length }} 段{{ g.low_confidence ? ' · 评分分歧' : '' }}</small>
+          <p class="muted" v-html="highlightGuideline(g)"></p>
+          <small v-if="g.matched_child_ids.length" class="muted">命中子块 {{ g.matched_child_ids.length }} 段（已标红）{{ g.low_confidence ? ' · 评分分歧' : '' }}</small>
         </article>
       </details>
 
@@ -131,4 +143,5 @@ onMounted(() => { if (props.documentId) void load() })
 .reason-terms { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 10px; }
 .reason-chip { background: #eef3ff; color: #2f6fed; border-radius: 10px; padding: 1px 8px; font-size: 12px; }
 .reason-chip.negated { background: #f2f2f2; color: #8a8f98; text-decoration: line-through; }
+:deep(.rag-hit) { background: #ffe3e3; color: #c0392b; border-radius: 3px; padding: 0 2px; }
 </style>

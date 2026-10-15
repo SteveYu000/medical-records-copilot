@@ -25,6 +25,7 @@ class GuidelineView(BaseModel):
     heading_path: str | None = None
     parent_content: str
     matched_child_ids: list = Field(default_factory=list)
+    matched_child_texts: list = Field(default_factory=list)
     relevance: float
     relevance_label: str
     scores: list = Field(default_factory=list)

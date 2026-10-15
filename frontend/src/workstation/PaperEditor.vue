@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { api, json } from '../api'
+import { api, getReasonableness, json, runReasonableness, type ReasonablenessRun } from '../api'
 import { suggest } from '../completion/suggest'
 import type { ClinicalDocument, SectionId } from '../completion/types'
 
@@ -12,6 +12,12 @@ const error = ref('')
 const note = ref('')
 const texts = ref<Record<string, string>>({})
 const date = (value: number) => new Date(value * 1000).toLocaleString('zh-CN')
+
+// 病历检查（合理度审查）
+const review = ref<ReasonablenessRun | null>(null)
+const reviewBusy = ref(false)
+const reviewError = ref('')
+const reviewInfo = ref('')
 
 // 上下文补全状态（按当前章节）
 const sugSection = ref<SectionId | ''>('')
@@ -27,6 +33,39 @@ function reset(doc: ClinicalDocument) {
   clearSuggestions()
 }
 watch(() => props.document, reset, { immediate: true, deep: false })
+
+async function loadReview() {
+  reviewError.value = ''
+  try {
+    review.value = await getReasonableness(props.document.id)
+    reviewInfo.value = review.value ? '上次检查 · ' + new Date(review.value.scored_at * 1000).toLocaleString('zh-CN') : '尚未检查，可运行一次。'
+  } catch (caught) { reviewError.value = (caught as Error).message }
+}
+watch(() => props.document.id, () => { review.value = null; void loadReview() }, { immediate: true })
+
+async function runReview() {
+  reviewBusy.value = true; reviewError.value = ''; reviewInfo.value = ''
+  try {
+    review.value = await runReasonableness(props.document.id)
+    reviewInfo.value = '检查完成 · ' + review.value.grade + ' · ' + review.value.total_score + ' 分'
+  } catch (caught) { reviewError.value = (caught as Error).message }
+  finally { reviewBusy.value = false }
+}
+
+function escapeHtml(value: string) {
+  return (value ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string))
+}
+function highlightTerms(text: string) {
+  let html = escapeHtml(text || '')
+  const terms = Array.from(new Set((review.value?.terms ?? []).filter(t => !t.negated).map(t => t.std_term).filter(Boolean)))
+  terms.sort((a, b) => b.length - a.length)
+  for (const term of terms) {
+    const fragment = escapeHtml(term)
+    html = html.split(fragment).join('<mark class="term-hit">' + fragment + '</mark>')
+  }
+  return html
+}
+const previewText = (id: SectionId) => (props.editable ? (texts.value[id] ?? '') : (props.document.sections.find(s => s.id === id)?.text ?? ''))
 
 const dirty = computed(() => {
   if (!props.editable) return false
@@ -125,6 +164,37 @@ async function save() {
       <p v-for="part in document.sections" :key="part.id"><strong>{{ part.title }}：</strong>{{ part.text || '［本次未记录］' }}</p>
       <div v-if="document.pending_note" class="paper-note">未处理事项：{{ document.pending_note }}</div>
     </template>
+
+    <section class="paper-review">
+      <div class="paper-review-head">
+        <h3>病历检查</h3>
+        <span v-if="review" class="badge" :class="review.grade === '存疑' ? 'badge-amber' : 'badge-mint'">{{ review.grade }} · {{ review.total_score }}</span>
+        <button class="text-button" :disabled="reviewBusy" @click="runReview">{{ reviewBusy ? '检查中…' : (review ? '重新检查' : '运行检查') }}</button>
+      </div>
+      <p v-if="reviewInfo" class="muted">{{ reviewInfo }}</p>
+      <p v-if="reviewError" class="paper-edit-error" role="alert">{{ reviewError }}</p>
+      <template v-if="review">
+        <p v-if="review.degraded" class="muted">限制：{{ review.degrade_reason }}</p>
+        <ul class="paper-review-findings">
+          <li v-for="item in review.findings" :key="item.id" :class="'sev-' + item.severity">
+            <span class="badge badge-neutral">{{ item.severity }}</span>
+            <span>{{ item.message }}</span>
+            <em v-if="item.suggestion"> · 建议：{{ item.suggestion }}</em>
+          </li>
+          <li v-if="!review.findings.length" class="muted">未发现明显问题。</li>
+        </ul>
+        <div v-if="review.terms.length" class="paper-review-terms">
+          病名标红：
+          <span v-for="term in review.terms" :key="term.id" class="badge badge-neutral">{{ term.std_term }}</span>
+        </div>
+        <div class="paper-review-preview">
+          <div v-for="part in document.sections" :key="part.id">
+            <strong>{{ part.title }}：</strong>
+            <span v-html="highlightTerms(previewText(part.id))"></span>
+          </div>
+        </div>
+      </template>
+    </section>
   </div>
 </template>
 
@@ -142,4 +212,16 @@ async function save() {
   padding: 4px 6px; border-radius: 4px; cursor: pointer; font: inherit; }
 .paper-suggestions button.selected,
 .paper-suggestions button:hover { background: #eef3ff; color: #2f6fed; }
+.paper-review { margin-top: 14px; border-top: 1px dashed var(--line, #e3e3e3); padding-top: 10px; }
+.paper-review-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.paper-review-head h3 { margin: 0; font-size: 15px; }
+.paper-review-findings { list-style: none; margin: 8px 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.paper-review-findings li { border-left: 3px solid #95a5a6; padding: 6px 8px; background: #fafbfc; border-radius: 4px; }
+.paper-review-findings li.sev-red { border-left-color: #e74c3c; }
+.paper-review-findings li.sev-yellow { border-left-color: #f1c40f; }
+.paper-review-findings li.sev-green { border-left-color: #2ecc71; }
+.paper-review-findings em { color: #2f6fed; font-style: normal; font-size: 13px; }
+.paper-review-terms { margin: 6px 0; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; font-size: 13px; }
+.paper-review-preview { margin-top: 6px; line-height: 1.7; }
+:deep(.term-hit) { background: #ffe3e3; color: #c0392b; border-radius: 3px; padding: 0 2px; }
 </style>

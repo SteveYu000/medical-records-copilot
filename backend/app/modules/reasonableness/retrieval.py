@@ -38,12 +38,16 @@ def retrieve(queries: list[str], topk: int, doc: str | None = None) -> list[dict
                     "heading_path": hit.get("heading_path"),
                     "parent_content": hit.get("parent_content") or hit.get("content", ""),
                     "matched_child_ids": [],
+                    "matched_child_texts": [],
                     "queries": [],
                 }
                 parents[parent_id] = entry
             child_id = hit.get("chunk_id")
             if child_id and child_id not in entry["matched_child_ids"]:
                 entry["matched_child_ids"].append(child_id)
+                child_text = (hit.get("content") or "").strip()
+                if child_text:
+                    entry["matched_child_texts"].append(child_text)
             if query not in entry["queries"]:
                 entry["queries"].append(query)
     return list(parents.values())

@@ -52,6 +52,7 @@ class ReasonablenessGuideline(Base):
     heading_path: Mapped[str | None] = mapped_column(String(300))
     parent_content: Mapped[str] = mapped_column(Text, default="")
     matched_child_ids: Mapped[list] = mapped_column(JSON, default=list)
+    matched_child_texts: Mapped[list] = mapped_column(JSON, default=list)
     relevance: Mapped[float] = mapped_column(Float, default=0.0)
     relevance_label: Mapped[str] = mapped_column(String(12), default="不相关")
     scores: Mapped[list] = mapped_column(JSON, default=list)

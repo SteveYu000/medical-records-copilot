@@ -74,7 +74,7 @@ export interface ReasonablenessTerm {
 }
 export interface ReasonablenessGuideline {
   id: string; parent_chunk_id: string; doc_id: string | null; heading_path: string | null;
-  parent_content: string; matched_child_ids: string[]; relevance: number; relevance_label: string;
+  parent_content: string; matched_child_ids: string[]; matched_child_texts: string[]; relevance: number; relevance_label: string;
   scores: number[]; seeds: number[]; low_confidence: boolean;
 }
 export interface ReasonablenessFinding {
