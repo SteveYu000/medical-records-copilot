@@ -1,0 +1,68 @@
+import time
+
+from sqlalchemy import select
+
+from app.modules.documents.models import ClinicalDocument
+from app.modules.identity.models import User
+from app.modules.patients.models import Encounter
+
+
+def _seed_document(environment, *, text, revision=2):
+    with environment.begin() as db:
+        doctor = db.scalar(select(User).where(User.username == "doctor"))
+        encounter = db.scalar(select(Encounter).where(Encounter.department == doctor.department).limit(1))
+        document = ClinicalDocument(
+            encounter_id=encounter.id, owner_id=doctor.id, client_key=f"review-{revision}-{time.time_ns()}",
+            document_type="admission", revision=revision,
+            sections=[{"id": "subjective", "title": "主诉与现病史", "editor_json": {"type": "doc"},
+                       "text": text, "bindings": []}],
+            pending_note="", updated_at=time.time() - 3600)
+        db.add(document)
+        db.flush()
+        return document.id
+
+
+def test_reasonableness_review_runs_without_model(client, environment):
+    document_id = _seed_document(environment, text="诊断：脑出血。患者诉头痛3小时。")
+
+    result = client.post(f"/api/documents/{document_id}/reasonableness").json()
+
+    assert result["document_id"] == document_id
+    assert result["state_version"] == 2
+    assert result["grade"] in {"优", "良", "存疑"}
+    assert result["degraded"] is True  # 无文本模型 + 无既往病历
+    assert result["degrade_reason"] and "model_unavailable" in result["degrade_reason"]
+    assert len(result["factor_scores"]) == 6
+    assert any(term["std_term"] == "脑出血" for term in result["terms"])
+    codes = {finding["code"] for finding in result["findings"]}
+    assert "triad_missing_exam" in codes
+
+    latest = client.get(f"/api/documents/{document_id}/reasonableness").json()
+    assert latest["id"] == result["id"]
+
+
+def test_reasonableness_is_idempotent_per_version(client, environment):
+    document_id = _seed_document(environment, text="诊断：脑梗死。")
+
+    first = client.post(f"/api/documents/{document_id}/reasonableness?force=false").json()
+    second = client.post(f"/api/documents/{document_id}/reasonableness?force=false").json()
+
+    assert first["id"] == second["id"]
+
+
+def test_force_review_replaces_existing_run(client, environment):
+    document_id = _seed_document(environment, text="诊断：脑出血。患者诉头痛3小时。")
+
+    first = client.post(f"/api/documents/{document_id}/reasonableness").json()
+    second = client.post(f"/api/documents/{document_id}/reasonableness?force=true").json()
+
+    assert first["id"] != second["id"]
+    assert second["grade"] in {"优", "良", "存疑"}
+
+
+def test_scheduler_reviews_due_documents(environment):
+    from app.modules.reasonableness import scheduler
+
+    _seed_document(environment, text="诊断：脑积水。")
+    reviewed = scheduler.tick(force=True)
+    assert reviewed >= 1

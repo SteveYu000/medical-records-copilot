@@ -46,6 +46,17 @@ class Settings(BaseSettings):
     cache_enabled: bool = True
     knowledge_cache_ttl_seconds: int = 300
     cache_max_value_bytes: int = 262144
+    # 病历合理性审查（每 N 秒一轮，默认 5 分钟）；间隔可按科室覆盖，如 "神经外科:300,内科:600"
+    reasonableness_enabled: bool = True
+    review_interval_seconds: int = 300
+    review_interval_by_department: str = ""
+    review_topk_children: int = 10
+    review_top_parents: int = 5
+    review_score_samples: int = 3
+    review_score_concurrency: int = 8
+    review_guideline_cache_ttl_seconds: int = 300
+    reasonableness_grade_good: int = 85
+    reasonableness_grade_fair: int = 70
 
     @model_validator(mode="after")
     def production_config(self):
@@ -59,6 +70,14 @@ class Settings(BaseSettings):
             raise ValueError("Invalid completion deadline or template delay")
         if self.text_model_provider == "http" and (not self.text_model_name or not self.text_model_base_url.startswith(("http://", "https://"))):
             raise ValueError("HTTP text model requires a base URL and model name")
+        if not 30 <= self.review_interval_seconds <= 86400:
+            raise ValueError("Invalid review_interval_seconds")
+        if not 1 <= self.review_top_parents <= 20 or not 1 <= self.review_score_samples <= 9:
+            raise ValueError("Invalid review_top_parents or review_score_samples")
+        if not 1 <= self.review_topk_children <= 100 or not 1 <= self.review_score_concurrency <= 32:
+            raise ValueError("Invalid review_topk_children or review_score_concurrency")
+        if not 0 <= self.reasonableness_grade_fair <= self.reasonableness_grade_good <= 100:
+            raise ValueError("Invalid reasonableness grade thresholds")
         if self.app_env == "production":
             if not self.cookie_secure or self.database_url.startswith("sqlite"):
                 raise ValueError("Production requires PostgreSQL and COOKIE_SECURE=true")
