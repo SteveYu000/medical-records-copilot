@@ -36,8 +36,7 @@ def build_bm25(index_dir: Path):
     return BM25Okapi(corpus["tokens"]), corpus["ids"]
 
 
-def dense_hits(collection, encoder, query: str, topk: int) -> list[str]:
-    qvec = encoder.encode([query])[0]
+def dense_hits(collection, qvec, topk: int) -> list[str]:
     res = collection.query(query_embeddings=[qvec], n_results=topk)
     return res["ids"][0] if res["ids"] else []
 
@@ -114,12 +113,19 @@ class SearchResources:
 
 
 def run_search(
-    resources: SearchResources, query: str, topk: int | None = None, doc: str | None = None
+    resources: SearchResources,
+    query: str,
+    topk: int | None = None,
+    doc: str | None = None,
+    min_score: float | None = None,
 ) -> list[dict]:
+    import numpy as np
+
     cfg = resources.cfg
     collection = resources.collection
 
-    d_hits = dense_hits(collection, resources.encoder, query, cfg["topk_dense"])
+    qvec = resources.encoder.encode([query])[0]
+    d_hits = dense_hits(collection, qvec, cfg["topk_dense"])
     s_hits = sparse_hits(resources.bm25, resources.bm25_ids, query, cfg["topk_sparse"])
     fused = rrf_fuse([d_hits, s_hits], cfg["rrf_k"])
     if doc:
@@ -129,11 +135,14 @@ def run_search(
 
     if not candidates:
         return []
-    fetched = collection.get(ids=candidates)
-    by_id = {
-        cid: {"content": doc_text, "meta": meta}
-        for cid, doc_text, meta in zip(fetched["ids"], fetched["documents"], fetched["metadatas"])
-    }
+    fetched = collection.get(ids=candidates, include=["documents", "metadatas", "embeddings"])
+    embeddings = fetched.get("embeddings")
+    query_vector = np.asarray(qvec, dtype="float32")
+    by_id: dict[str, dict] = {}
+    for index, cid in enumerate(fetched["ids"]):
+        vector = embeddings[index] if embeddings is not None else None
+        score = float(np.dot(np.asarray(vector, dtype="float32"), query_vector)) if vector is not None else None
+        by_id[cid] = {"content": fetched["documents"][index], "meta": fetched["metadatas"][index], "score": score}
 
     if cfg["use_reranker"]:
         scores = resources.rerank(query, [by_id[c]["content"] for c in candidates])
@@ -142,24 +151,30 @@ def run_search(
 
     topk = topk or cfg["topk_final"]
     results = []
-    for rank, cid in enumerate(candidates[:topk]):
+    for cid in candidates:
         entry = by_id.get(cid)
         if entry is None:
+            continue
+        # 相似度阈值：低于阈值的命中直接丢弃（全部丢弃时由上层触发二段检索/「不知道」）。
+        if min_score is not None and entry["score"] is not None and entry["score"] < min_score:
             continue
         parent_id = entry["meta"].get("parent_id") or None
         parent = resources.parents.get(parent_id, {}) if parent_id else {}
         results.append(
             {
-                "rank": rank,
+                "rank": len(results),
                 "chunk_id": cid,
                 "doc_id": entry["meta"].get("doc_id"),
                 "heading_path": entry["meta"].get("heading_path"),
                 "block_type": entry["meta"].get("block_type"),
                 "content": entry["content"],
+                "score": round(entry["score"], 4) if entry["score"] is not None else None,
                 "parent_id": parent_id,
                 "parent_content": parent.get("content", ""),
             }
         )
+        if len(results) >= topk:
+            break
     return results
 
 

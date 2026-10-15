@@ -56,6 +56,8 @@ class Settings(BaseSettings):
     review_score_samples: int = 3
     review_score_concurrency: int = 8
     review_guideline_cache_ttl_seconds: int = 300
+    review_min_score: float = 0.4  # 指南检索相似度阈值（cosine）
+    review_min_score_fallback: float = 0.2  # 一段全低于阈值时的二段阈值（HyKGE 二段检索）
     reasonableness_grade_good: int = 85
     reasonableness_grade_fair: int = 70
 
@@ -81,6 +83,8 @@ class Settings(BaseSettings):
             raise ValueError("Invalid review_topk_children or review_score_concurrency")
         if not 0 <= self.reasonableness_grade_fair <= self.reasonableness_grade_good <= 100:
             raise ValueError("Invalid reasonableness grade thresholds")
+        if not 0 <= self.review_min_score_fallback <= self.review_min_score <= 1:
+            raise ValueError("Invalid review similarity thresholds (0<=fallback<=min<=1)")
         if self.app_env == "production":
             if not self.cookie_secure or self.database_url.startswith("sqlite"):
                 raise ValueError("Production requires PostgreSQL and COOKIE_SECURE=true")

@@ -18,12 +18,12 @@ def available() -> bool:
     return knowledge.configured()
 
 
-def retrieve(queries: list[str], topk: int, doc: str | None = None) -> list[dict]:
-    """按多个 query 召回，按父块聚合（去重子块）。"""
+def retrieve(queries: list[str], topk: int, doc: str | None = None, min_score: float | None = None) -> list[dict]:
+    """按多个 query 召回，按父块聚合（去重子块）。`min_score` 为稠密相似度阈值。"""
     parents: dict[str, dict] = {}
     for query in dict.fromkeys(q for q in queries if q and q.strip()):
         try:
-            payload = knowledge.search(query, topk=topk, doc=doc)
+            payload = knowledge.search(query, topk=topk, doc=doc, min_score=min_score)
         except HTTPException as exc:  # 服务未配置/不可用
             raise RetrievalUnavailable(str(exc.detail)) from exc
         for hit in payload.get("results", []):
@@ -40,8 +40,10 @@ def retrieve(queries: list[str], topk: int, doc: str | None = None) -> list[dict
                     "matched_child_ids": [],
                     "matched_child_texts": [],
                     "queries": [],
+                    "score": 0.0,
                 }
                 parents[parent_id] = entry
+            entry["score"] = max(entry["score"], hit.get("score") or 0.0)
             child_id = hit.get("chunk_id")
             if child_id and child_id not in entry["matched_child_ids"]:
                 entry["matched_child_ids"].append(child_id)

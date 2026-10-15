@@ -86,6 +86,7 @@ export interface FactorScore { factor: string; score: number; reason: string }
 export interface ReasonablenessRun {
   id: string; encounter_id: string; document_id: string; state_version: number; total_score: number;
   grade: string; factor_scores: FactorScore[]; degraded: boolean; degrade_reason: string | null;
+  no_evidence?: boolean;
   model_id: string | null; scored_at: number; terms: ReasonablenessTerm[];
   guidelines: ReasonablenessGuideline[]; findings: ReasonablenessFinding[];
 }

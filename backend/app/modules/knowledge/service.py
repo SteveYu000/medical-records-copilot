@@ -73,18 +73,20 @@ def health() -> dict:
     return _request("GET", "/health")
 
 
-def search(query: str, topk: int = 5, doc: str | None = None) -> dict:
-    """检索指南要点；结果按 (索引版本, query, topk, doc) 走 Redis 缓存（TTL 见配置）。"""
+def search(query: str, topk: int = 5, doc: str | None = None, min_score: float | None = None) -> dict:
+    """检索指南要点；结果按 (索引版本, query, topk, doc, min_score) 走 Redis 缓存（TTL 见配置）。"""
     version = _index_version()
-    cached = cache.get(CACHE_NAMESPACE, "search", version, query, topk, doc or "")
+    cached = cache.get(CACHE_NAMESPACE, "search", version, query, topk, doc or "", min_score)
     if cached is not None:
         return {**cached, "cached": True}
     body: dict = {"query": query, "topk": topk}
     if doc:
         body["doc"] = doc
+    if min_score is not None:
+        body["min_score"] = min_score
     payload = _request("POST", "/search", json=body)
     cache.set(CACHE_NAMESPACE, payload, get_settings().knowledge_cache_ttl_seconds,
-              "search", version, query, topk, doc or "")
+              "search", version, query, topk, doc or "", min_score)
     return {**payload, "cached": False}
 
 

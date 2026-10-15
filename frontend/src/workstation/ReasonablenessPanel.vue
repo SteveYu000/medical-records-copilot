@@ -99,6 +99,7 @@ onMounted(() => { if (props.documentId) void load() })
         <p v-if="!run.findings.length" class="muted">未发现明显问题。</p>
       </div>
 
+      <p v-if="run.no_evidence || !run.guidelines.length" class="reason-noev">未检索到达到相似度阈值的指南依据 —— 本项回答「不知道」（不臆断）。</p>
       <details v-if="run.guidelines.length" class="reason-guidelines">
         <summary>指南依据 Top-{{ run.guidelines.length }}（父子块）</summary>
         <article v-for="g in run.guidelines" :key="g.id" class="reason-guideline">
@@ -122,6 +123,7 @@ onMounted(() => { if (props.documentId) void load() })
 .reason-run { margin: 4px 0; }
 .reason-error { color: #c0392b; }
 .reason-degrade { color: #8a6d3b; background: #fcf8e3; border-radius: 6px; padding: 6px 8px; font-size: 12px; }
+.reason-noev { color: #8a6d3b; background: #fdf3d7; border-radius: 6px; padding: 6px 8px; font-size: 12px; }
 .reason-factors { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
 .reason-factor { display: grid; grid-template-columns: 96px 1fr 32px; align-items: center; gap: 6px; font-size: 12px; }
 .reason-bar { background: #eef1f5; border-radius: 4px; height: 8px; overflow: hidden; }

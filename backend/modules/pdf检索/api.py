@@ -76,6 +76,7 @@ class SearchRequest(BaseModel):
     query: str
     topk: int | None = None
     doc: str | None = None
+    min_score: float | None = None  # 稠密相似度阈值（cosine）；低于阈值的命中被丢弃
 
 
 class FinetuneRequest(BaseModel):
@@ -121,8 +122,9 @@ def search(req: SearchRequest) -> dict:
         resources = get_resources()
     except Exception as exc:  # 索引未建好等
         raise HTTPException(status_code=503, detail=f"资源未就绪：{exc}")
-    results = run_search(resources, req.query, req.topk, req.doc)
-    return {"query": req.query, "model": resources.model_id, "count": len(results), "results": results}
+    results = run_search(resources, req.query, req.topk, req.doc, req.min_score)
+    return {"query": req.query, "model": resources.model_id, "count": len(results),
+            "min_score": req.min_score, "results": results}
 
 
 @app.post("/ingest")

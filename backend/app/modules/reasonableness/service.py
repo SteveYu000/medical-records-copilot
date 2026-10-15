@@ -273,19 +273,38 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
         reasons.append("history_unavailable")
 
     guidelines: list[dict] = []
+    no_evidence = False
     query_terms = [t["std_term"] for t in terms if t["kind"] == "current" and not t["negated"]]
     query = "；".join(dict.fromkeys(query_terms)) or current_text[:120]
     if query_terms:
         try:
-            parents = retrieval.retrieve(query_terms, settings.review_topk_children)
-            parents = scoring.score_parents(parents, query, settings.review_score_samples,
-                                            settings.review_score_concurrency)
-            parents.sort(key=lambda p: (-p["relevance"], p["parent_chunk_id"]))
-            guidelines = parents[:settings.review_top_parents]
+            # 一段：按相似度阈值检索；全部低于阈值 → 二段（HyKGE search 模式：放宽阈值 + 逐病名检索）；再无 → 不知道。
+            parents = retrieval.retrieve(query_terms, settings.review_topk_children, min_score=settings.review_min_score)
+            if not parents:
+                parents = retrieval.retrieve(query_terms, settings.review_topk_children,
+                                             min_score=settings.review_min_score_fallback)
+                for term in dict.fromkeys(t for t in query_terms):
+                    parents += retrieval.retrieve([term], settings.review_topk_children,
+                                                  min_score=settings.review_min_score_fallback)
+            if not parents:
+                parents = retrieval.retrieve(query_terms, settings.review_topk_children)
+            if parents:
+                parents = scoring.score_parents(parents, query, settings.review_score_samples,
+                                                settings.review_score_concurrency)
+                parents.sort(key=lambda p: (-p["relevance"], p["parent_chunk_id"]))
+                guidelines = parents[:settings.review_top_parents]
+            else:
+                no_evidence = True
         except retrieval.RetrievalUnavailable:
             reasons.append("retrieval_unavailable")
 
     findings = _build_findings(current_text, history_text, terms, fact_dicts)
+    if no_evidence:
+        reasons.append("no_evidence")
+        findings.append({"code": "no_guideline_evidence", "severity": "yellow", "factor": "fact_support",
+                         "message": f"未检索到相似度不低于 {settings.review_min_score} 的指南依据，无法据指南给出结论（不知道）。",
+                         "suggestion": "请补充更明确的诊断/检查信息，或人工查阅指南。",
+                         "evidence": [], "location": None, "highlight_start": None, "highlight_end": None})
     factors, total_score, grade = _factor_scores(findings)
 
     run = ReasonablenessRun(encounter_id=document.encounter_id, document_id=document.id,
@@ -324,6 +343,7 @@ def build_view(db, run: ReasonablenessRun) -> dict:
             "state_version": run.state_version, "total_score": run.total_score, "grade": run.grade,
             "factor_scores": run.factor_scores, "degraded": run.degraded, "degrade_reason": run.degrade_reason,
             "model_id": run.model_id, "scored_at": run.scored_at,
+            "no_evidence": "no_evidence" in (run.degrade_reason or ""),
             "terms": _rows(terms), "guidelines": _rows(guidelines), "findings": _rows(findings)}
 
 

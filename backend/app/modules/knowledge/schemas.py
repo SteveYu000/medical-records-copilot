@@ -10,6 +10,7 @@ class GuidelineHit(BaseModel):
     content: str
     parent_id: str | None = None
     parent_content: str = ""
+    score: float | None = None
 
 
 class GuidelineSearch(BaseModel):
@@ -32,6 +33,7 @@ def guideline_search(raw: dict, fallback_query: str = "") -> GuidelineSearch:
             content=item.get("content", ""),
             parent_id=item.get("parent_id") or None,
             parent_content=item.get("parent_content") or "",
+            score=item.get("score"),
         )
         for item in raw.get("results", [])
     ]

@@ -183,6 +183,7 @@ async function save() {
           </li>
           <li v-if="!review.findings.length" class="muted">未发现明显问题。</li>
         </ul>
+        <p v-if="review.no_evidence || !review.guidelines.length" class="paper-review-noev">未检索到达到相似度阈值的指南依据 —— 本项回答「不知道」（不臆断）。</p>
         <div v-if="review.terms.length" class="paper-review-terms">
           病名标红：
           <span v-for="term in review.terms" :key="term.id" class="badge badge-neutral">{{ term.std_term }}</span>
@@ -221,6 +222,7 @@ async function save() {
 .paper-review-findings li.sev-yellow { border-left-color: #f1c40f; }
 .paper-review-findings li.sev-green { border-left-color: #2ecc71; }
 .paper-review-findings em { color: #2f6fed; font-style: normal; font-size: 13px; }
+.paper-review-noev { color: #8a6d3b; background: #fdf3d7; border-radius: 6px; padding: 6px 8px; font-size: 13px; }
 .paper-review-terms { margin: 6px 0; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; font-size: 13px; }
 .paper-review-preview { margin-top: 6px; line-height: 1.7; }
 :deep(.term-hit) { background: #ffe3e3; color: #c0392b; border-radius: 3px; padding: 0 2px; }
