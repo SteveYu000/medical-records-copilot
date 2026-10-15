@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { api, json } from '../api'
 import { suggest } from '../completion/suggest'
 import type { ClinicalDocument, SectionId } from '../completion/types'
@@ -7,7 +7,6 @@ import type { ClinicalDocument, SectionId } from '../completion/types'
 const props = defineProps<{ document: ClinicalDocument; title: string; editable: boolean }>()
 const emit = defineEmits<{ saved: [doc: ClinicalDocument] }>()
 
-const editing = ref(false)
 const busy = ref(false)
 const error = ref('')
 const note = ref('')
@@ -22,12 +21,18 @@ const sugStart = ref(0)
 const sugEnd = ref(0)
 
 function reset(doc: ClinicalDocument) {
-  editing.value = false; error.value = ''; busy.value = false
+  error.value = ''; busy.value = false
   note.value = doc.pending_note ?? ''
   texts.value = Object.fromEntries(doc.sections.map(s => [s.id, s.text ?? '']))
   clearSuggestions()
 }
 watch(() => props.document, reset, { immediate: true, deep: false })
+
+const dirty = computed(() => {
+  if (!props.editable) return false
+  if (note.value !== (props.document.pending_note ?? '')) return true
+  return props.document.sections.some(s => (texts.value[s.id] ?? '') !== (s.text ?? ''))
+})
 
 function clearSuggestions() { sugSection.value = ''; sugItems.value = []; sugActive.value = -1 }
 
@@ -66,9 +71,6 @@ async function accept(id: SectionId) {
   if (el) { el.focus(); el.setSelectionRange(caret, caret) }
 }
 
-function start() { reset(props.document); editing.value = true }
-function cancel() { clearSuggestions(); editing.value = false; error.value = '' }
-
 async function save() {
   busy.value = true; error.value = ''
   try {
@@ -80,7 +82,6 @@ async function save() {
         id: s.id, editor_json: textToTiptap(texts.value[s.id] ?? ''), bindings: s.bindings,
       })),
     }))
-    editing.value = false
     emit('saved', saved)
   } catch (caught) {
     error.value = (caught as Error).message
@@ -91,15 +92,8 @@ async function save() {
 <template>
   <div class="paper-editor">
     <div class="course-heading"><strong>{{ date(document.updated_at ?? 0) }}</strong><b>{{ title }}</b></div>
-    <template v-if="!editing">
-      <p v-for="part in document.sections" :key="part.id"><strong>{{ part.title }}：</strong>{{ part.text || '［本次未记录］' }}</p>
-      <div v-if="document.pending_note" class="paper-note">未处理事项：{{ document.pending_note }}</div>
-      <div v-if="editable" class="paper-edit-bar">
-        <button class="text-button" @click="start">编辑本文书</button>
-        <span class="muted">可直接修改本次病历正文，保存为新的修订版本；支持上下文补全。</span>
-      </div>
-    </template>
-    <template v-else>
+    <template v-if="editable">
+      <p class="paper-edit-hint muted">可直接修改下方正文；支持上下文补全（↑↓ 选择 · Enter/Tab 接受 · Esc 关闭），保存为新的修订版本。</p>
       <div v-for="part in document.sections" :key="part.id" class="paper-edit-section">
         <label :for="'paper-edit-' + part.id"><strong>{{ part.title }}：</strong></label>
         <textarea :id="'paper-edit-' + part.id" v-model="texts[part.id]" rows="3" maxlength="8000" :disabled="busy"
@@ -121,16 +115,21 @@ async function save() {
         <textarea id="paper-pending-note" v-model="note" rows="2" maxlength="2000" :disabled="busy"></textarea>
       </div>
       <div class="paper-edit-bar">
-        <button class="button button-primary" :disabled="busy" @click="save">{{ busy ? '保存中…' : '保存' }}</button>
-        <button class="button button-secondary" :disabled="busy" @click="cancel">取消</button>
-        <span class="muted">↑↓ 选择 · Enter/Tab 接受 · Esc 关闭</span>
+        <button class="button button-primary" :disabled="busy || !dirty" @click="save">{{ busy ? '保存中…' : '保存本次病历' }}</button>
+        <button class="button button-secondary" :disabled="busy || !dirty" @click="reset(document)">放弃修改</button>
+        <span class="muted">{{ dirty ? '有未保存修改' : '已与服务器一致' }}</span>
       </div>
       <p v-if="error" class="paper-edit-error" role="alert">{{ error }}</p>
+    </template>
+    <template v-else>
+      <p v-for="part in document.sections" :key="part.id"><strong>{{ part.title }}：</strong>{{ part.text || '［本次未记录］' }}</p>
+      <div v-if="document.pending_note" class="paper-note">未处理事项：{{ document.pending_note }}</div>
     </template>
   </div>
 </template>
 
 <style scoped>
+.paper-edit-hint { margin: 4px 0 8px; font-size: 13px; }
 .paper-edit-bar { display: flex; align-items: center; gap: 10px; margin: 8px 0; flex-wrap: wrap; }
 .paper-edit-section { margin: 6px 0; position: relative; }
 .paper-edit-section label { display: block; margin-bottom: 2px; }
