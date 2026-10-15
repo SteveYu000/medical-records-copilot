@@ -58,6 +58,12 @@ class Settings(BaseSettings):
     review_guideline_cache_ttl_seconds: int = 300
     review_min_score: float = 0.68  # 指南检索相似度阈值（cosine；bge-m3 相关≈0.7+，无关≈0.5）
     review_min_score_fallback: float = 0.62  # 一段全低于阈值时的二段阈值（HyKGE 二段检索）
+    # 影像输入（多模态）：RADAR 等影像推理服务，POST <base>/analyze multipart file -> {findings, impression}
+    radar_enabled: bool = True
+    radar_base_url: str = ""
+    radar_model_name: str = "DAMO-RADAR"
+    radar_timeout_seconds: int = 120
+    radar_max_bytes: int = 64 * 1024 * 1024
     reasonableness_grade_good: int = 85
     reasonableness_grade_fair: int = 70
 
@@ -85,6 +91,8 @@ class Settings(BaseSettings):
             raise ValueError("Invalid reasonableness grade thresholds")
         if not 0 <= self.review_min_score_fallback <= self.review_min_score <= 1:
             raise ValueError("Invalid review similarity thresholds (0<=fallback<=min<=1)")
+        if self.radar_base_url and not self.radar_base_url.startswith(("http://", "https://")):
+            raise ValueError("Invalid radar_base_url")
         if self.app_env == "production":
             if not self.cookie_secure or self.database_url.startswith("sqlite"):
                 raise ValueError("Production requires PostgreSQL and COOKIE_SECURE=true")

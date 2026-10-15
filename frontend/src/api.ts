@@ -97,3 +97,24 @@ export const runReasonableness = (documentId: string) =>
   api<ReasonablenessRun>('/documents/' + documentId + '/reasonableness', { method: 'POST' }, 120000)
 export const decideReasonablenessFinding = (findingId: string, status: string) =>
   api<ReasonablenessFinding>('/reasonableness/findings/' + findingId, json('PATCH', { review_status: status }))
+
+export interface ImagingStudy {
+  id: string; encounter_id: string; kind: string; filename: string; model_id: string | null;
+  findings: string; impression: string; degraded: boolean; created_at: number;
+}
+export interface ImagingAnalysis { study: ImagingStudy; text: string }
+
+// 影像输入：原始二进制 body（避免 multipart 依赖），元数据走查询参数。
+export async function analyzeImaging(encounterId: string, file: File, kind: string): Promise<ImagingAnalysis> {
+  const query = new URLSearchParams({ kind, filename: file.name })
+  const response = await fetch('/api/encounters/' + encounterId + '/imaging?' + query.toString(), {
+    method: 'POST', credentials: 'same-origin', body: file,
+    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}))
+    const detail = body.detail ?? {}
+    throw new ApiError(response.status, typeof detail === 'string' ? detail : detail.message ?? `影像分析失败 (${response.status})`, detail)
+  }
+  return await response.json() as ImagingAnalysis
+}
