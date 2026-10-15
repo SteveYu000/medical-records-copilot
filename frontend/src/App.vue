@@ -262,10 +262,10 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
           <option v-for="item in rounds" :key="item.id" :value="item.id">{{ date(item.occurred_at ?? item.created_at) }} · {{ item.status === 'open' ? '进行中' : '已结束' }}{{ item.owner_id !== user?.id ? ' · 只读' : '' }}</option></select></label>
       </div>
       <div class="dock-tabs" role="tablist" aria-label="右侧面板">
-        <button role="tab" id="dock-tab-write" :aria-selected="dockTab === 'write'" @click="dockTab = 'write'">病历书写</button>
-        <button role="tab" id="dock-tab-review" :aria-selected="dockTab === 'review'" @click="dockTab = 'review'">审查病历</button>
+        <button role="tab" id="dock-tab-write" aria-controls="dock-panel-write" :aria-selected="dockTab === 'write'" @click="dockTab = 'write'">病历书写</button>
+        <button role="tab" id="dock-tab-review" aria-controls="dock-panel-review" :aria-selected="dockTab === 'review'" @click="dockTab = 'review'">审查病历</button>
       </div>
-      <div v-show="dockTab === 'write'">
+      <div v-show="dockTab === 'write'" id="dock-panel-write" class="dock-write" role="tabpanel" aria-labelledby="dock-tab-write">
         <RoundWorkbench v-if="user && patient && currentRound" :key="user.id + '/' + patient.id + '/' + currentRound.id" ref="workbench" :workspace="workspace"
           :history-text="historyText" :history-time="historyTime" @dirty="documentDirty = $event" @saved="refreshReader" @preview="showPreview"
           @new-record="perform(newRecord)" @open-round="perform(() => chooseRound($event))" />
@@ -276,7 +276,7 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
           <div class="work-footer"><div><span class="save-mark"></span>尚未创建记录</div><button class="button button-primary" :disabled="!patient || busy" @click="perform(newRecord)">新建本次记录</button></div>
         </template>
       </div>
-      <div v-show="dockTab === 'review'" class="dock-review">
+      <div v-show="dockTab === 'review'" id="dock-panel-review" class="dock-review" role="tabpanel" aria-labelledby="dock-tab-review">
         <ReasonablenessPanel :document-id="readerDocument?.id" :document="readerDocument" />
       </div>
     </aside>
