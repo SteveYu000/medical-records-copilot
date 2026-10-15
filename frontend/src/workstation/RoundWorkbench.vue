@@ -8,7 +8,7 @@ import RecordingPanel from './RecordingPanel.vue'
 import Icon from './Icon.vue'
 import type { useWorkspace } from './useWorkspace'
 
-const props = defineProps<{ workspace: ReturnType<typeof useWorkspace>; historyText?: string; historyTime?: string }>()
+const props = defineProps<{ workspace: ReturnType<typeof useWorkspace>; active?: boolean; historyText?: string; historyTime?: string }>()
 const emit = defineEmits<{ dirty: [value: boolean]; saved: [value: ClinicalDocument];
   preview: [value: DocumentConfirmation]; 'new-record': []; 'open-round': [id: string] }>()
 const { patient, currentRound, user, config, review, phase, message } = props.workspace
@@ -394,7 +394,7 @@ defineExpose({ save: saveAll, openVersions, downloadCurrent: () => confirmation.
         <div class="section-heading"><h2>{{ typeNames[document?.document_type ?? 'rounds'] }}</h2><span class="badge" :class="confirmation ? 'badge-mint' : 'badge-amber'">{{ confirmation ? '此版本已确认' : '待医生确认' }}</span></div>
         <label class="field-label">本次病历草稿<button class="text-button" :disabled="blocked" @click="editor?.undo()">撤销本次编辑</button></label>
         <DocumentEditor v-if="document" :key="document.id + '/' + documentEpoch" ref="editor" :document="document" :term-version="termVersion"
-          :active="stage === 'draft' && !blocked" :readonly="blocked || !canWrite"
+          :active="active !== false && stage === 'draft' && !blocked" :readonly="blocked || !canWrite"
           @dirty="markDocumentDirty" @error="message = $event" />
         <div class="draft-toolbar"><span class="muted">草稿 v{{ document?.revision ?? 0 }} · {{ docDirty ? '未保存' : '已保存' }}</span>
           <button class="text-button" :disabled="blocked || !docDirty" @click="action(saveDocument)">保存病历草稿</button></div>

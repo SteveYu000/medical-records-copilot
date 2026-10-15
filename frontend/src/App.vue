@@ -5,11 +5,13 @@ import type { ClinicalDocument, DocumentConfirmation } from './completion/types'
 import { useWorkspace } from './workstation/useWorkspace'
 import Icon from './workstation/Icon.vue'
 import RoundWorkbench from './workstation/RoundWorkbench.vue'
+import InpatientManagement from './workstation/InpatientManagement.vue'
 
 const workspace = useWorkspace()
 const { ready, user, username, password, config, message, query, patients, total, offset, patient,
   rounds, currentRound, locked, phase, dirty, authBusy, busy, documentDirty, perform } = workspace
 const workbench = ref<InstanceType<typeof RoundWorkbench>>()
+const activePage = ref<'writing' | 'inpatients'>('writing')
 const readerDocument = ref<ClinicalDocument | null>(null)
 const historyDocument = ref<ClinicalDocument | null>(null)
 const readerType = ref('rounds')
@@ -81,6 +83,21 @@ async function choosePatient(value: Encounter) {
   sessionStorage.setItem('neuronote-patient-' + user.value!.id, value.id)
   await loadReader()
 }
+async function choosePage(page: 'writing' | 'inpatients') {
+  if (activePage.value === page) return
+  if (phase.value !== 'idle' || dirty.value) throw new Error('请先提交录音并保存转写修订后再切换页面')
+  if (page === 'inpatients') await workbench.value?.save()
+  activePage.value = page
+}
+async function openInpatient(value: Encounter) {
+  if (patient.value?.id !== value.id) await choosePatient(value)
+  await chooseDocument('rounds')
+  activePage.value = 'writing'
+  dockCollapsed.value = false
+  sessionStorage.setItem('neuronote-dock-collapsed', 'false')
+  await nextTick()
+  document.getElementById('main')?.focus({ preventScroll: true })
+}
 async function chooseRound(id: string) {
   if (phase.value !== 'idle' || dirty.value) throw new Error('请先提交录音并保存转写修订后再切换查房')
   await workbench.value?.save()
@@ -111,6 +128,7 @@ async function logout() {
   if (phase.value !== 'idle' || dirty.value) throw new Error('请先提交录音并保存转写修订后再退出')
   await workbench.value?.save()
   await workspace.logout()
+  activePage.value = 'writing'
   readerDocument.value = null; historyDocument.value = null; preview.value = null; reauthDialog.value?.close(); reauthOpen.value = false
 }
 function openReauth() {
@@ -149,6 +167,7 @@ function toggleWidth() {
   sessionStorage.setItem('neuronote-dock-wide', String(dockWide.value))
 }
 function saveShortcut(event: KeyboardEvent) {
+  if (activePage.value !== 'writing') return
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
     event.preventDefault()
     if (user.value && !busy.value) void perform(saveWorkspace)
@@ -176,18 +195,23 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
 </script>
 
 <template>
-  <a class="skip-link" href="#round-input">跳至助手录入区</a>
+  <a class="skip-link" :href="activePage === 'writing' ? '#round-input' : '#inpatient-query'">{{ activePage === 'writing' ? '跳至助手录入区' : '跳至患者检索区' }}</a>
   <header class="emr-header"><div class="emr-name"><Icon name="files" /><strong>住院电子病历工作站</strong><span class="simulation">本地测试环境 · 院内接口待接入</span></div>
     <div class="header-actions"><button @click="openInfo('connection')">接入状态</button><button @click="openInfo('about')">产品说明</button>
       <button v-if="user" class="doctor-name" @click="openReauth">{{ user.name }} / {{ user.department }}</button></div>
   </header>
-  <div class="emr-ribbon"><div class="emr-tabs"><span>系统</span><strong>病历书写</strong><span>住院管理</span><span>临床路径</span><span>查询</span></div>
-    <div class="emr-tools"><div><button id="save-demo" :disabled="!workbench || busy || phase !== 'idle'" @click="perform(saveWorkspace)"><Icon name="check" />保存草稿</button>
+  <div class="emr-ribbon"><nav class="emr-tabs" aria-label="工作站导航"><span>系统</span>
+      <button :class="{ active: activePage === 'inpatients' }" :aria-current="activePage === 'inpatients' ? 'page' : undefined" :disabled="!user || contextLocked" @click="perform(() => choosePage('inpatients'))">住院管理</button>
+      <button :class="{ active: activePage === 'writing' }" :aria-current="activePage === 'writing' ? 'page' : undefined" :disabled="!user || contextLocked" @click="perform(() => choosePage('writing'))">病历书写</button></nav>
+    <div v-if="activePage === 'writing'" class="emr-tools"><div><button id="save-demo" :disabled="!workbench || busy || phase !== 'idle'" @click="perform(saveWorkspace)"><Icon name="check" />保存草稿</button>
       <button id="print-paper" :disabled="!patient || busy" @click="printDocument"><Icon name="files" />打印文书</button></div>
       <div class="format-tools"><span>宋体</span><span>正文</span><b>B</b><i>I</i><u>U</u><span>段落</span></div>
       <span class="ribbon-note">原文保留，助手草稿单独核对</span></div>
+    <div v-else class="emr-tools inpatient-tools"><span>住院患者列表</span><span class="ribbon-note">选择患者进入病历书写</span></div>
   </div>
-  <div id="clinical-layout" class="clinical-layout" :class="{ 'dock-wide': dockWide, 'dock-collapsed': dockCollapsed }">
+  <InpatientManagement v-if="user && activePage === 'inpatients'" :selected-id="patient?.id" :locked="contextLocked"
+    @open-patient="perform(() => openInpatient($event))" />
+  <div v-show="activePage === 'writing'" id="clinical-layout" class="clinical-layout" :class="{ 'dock-wide': dockWide, 'dock-collapsed': dockCollapsed }">
     <aside class="patient-navigation" aria-label="患者与病历目录">
       <div class="panel-title">患者导航<span>授权患者 · {{ total }} 人</span></div>
       <form class="patient-search" @submit.prevent="perform(() => workspace.loadPatients(true))">
@@ -211,7 +235,7 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
       </nav>
       <div class="navigation-bottom"><p>资料时间与来源<br>在核对时分别查看</p><button class="text-button" @click="openInfo('preferences')"><Icon name="sliders" />正文阅读字号</button></div>
     </aside>
-    <main id="main" class="emr-editor"><div class="document-tab"><div><Icon name="files" /><strong id="document-tab-title">{{ readerTitle }}</strong>
+    <main id="main" class="emr-editor" tabindex="-1"><div class="document-tab"><div><Icon name="files" /><strong id="document-tab-title">{{ readerTitle }}</strong>
       <span id="emr-patient-tab">{{ patient ? patient.name + ' / ' + patient.bed + '床' : '请选择患者' }}</span></div>
       <span class="document-origin">{{ preview ? '助手确认版 · 仅预览' : readerDocument ? '已保存资料 · 只读参考' : '模板结构 · 未填写' }}</span></div>
       <div class="paper-scroll"><article id="medical-paper" class="medical-paper" aria-label="病历文书阅读区">
@@ -247,7 +271,7 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
           <option v-for="item in rounds" :key="item.id" :value="item.id">{{ date(item.occurred_at ?? item.created_at) }} · {{ item.status === 'open' ? '进行中' : '已结束' }}{{ item.owner_id !== user?.id ? ' · 只读' : '' }}</option></select></label>
       </div>
       <RoundWorkbench v-if="user && patient && currentRound" :key="user.id + '/' + patient.id + '/' + currentRound.id" ref="workbench" :workspace="workspace"
-        :history-text="historyText" :history-time="historyTime" @dirty="documentDirty = $event" @saved="refreshReader" @preview="showPreview"
+        :active="activePage === 'writing' && !dockCollapsed" :history-text="historyText" :history-time="historyTime" @dirty="documentDirty = $event" @saved="refreshReader" @preview="showPreview"
         @new-record="perform(newRecord)" @open-round="perform(() => chooseRound($event))" />
       <template v-else><div class="dock-actions"><button :disabled="!patient || busy" @click="perform(newRecord)"><Icon name="file-plus" />新建本次记录</button></div>
         <div class="work-steps"><button aria-selected="true"><span>01</span>录入</button><button disabled><span>02</span>核对</button><button disabled><span>03</span>编辑</button><button disabled><span>04</span>确认</button></div>
