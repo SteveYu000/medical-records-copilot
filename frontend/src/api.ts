@@ -52,7 +52,10 @@ export interface Review {
   confirmation: { actor_id: string; created_at: number } | null; suggestions: Suggestion[];
   history: { id: string; number: number; author_id: string; created_at: number }[];
 }
-export interface RuntimeConfig { asr_provider: string; text_model_provider: string; max_recording_seconds: number; max_pending_bytes: number }
+export interface RuntimeConfig {
+  asr_provider: string; text_model_provider: string; text_model_protocol?: string;
+  max_recording_seconds: number; max_pending_bytes: number;
+}
 export interface GuidelineHit {
   rank: number; chunk_id: string; doc_id: string | null; heading_path: string | null;
   block_type: string | null; content: string; parent_id: string | null; parent_content: string

@@ -75,6 +75,7 @@ def config():
     return {"asr_provider": settings.asr_provider, "codec": "opus", "bitrate": 64000,
             "application": "voip", "signal": "voice", "channels": 1, "container": "ogg",
             "text_model_provider": settings.text_model_provider,
+            "text_model_protocol": settings.text_model_protocol,
             "candidate_deadline_ms": settings.completion_candidate_timeout_ms,
             "max_recording_seconds": settings.max_recording_seconds,
             "max_chunk_bytes": settings.max_chunk_bytes, "max_pending_bytes": 2 * 1024 * 1024}
