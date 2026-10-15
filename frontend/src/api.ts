@@ -4,9 +4,9 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function api<T>(path: string, init: RequestInit = {}, timeoutMs = 20000): Promise<T> {
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 20000)
+  const timeout = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const response = await fetch(`/api${path}`, {
       ...init, credentials: 'same-origin', signal: controller.signal,
@@ -64,3 +64,32 @@ export const searchKnowledge = (query: string, topk = 5, doc?: string) =>
 export const getGuidelines = (encounterId: string, topk = 5) =>
   api<GuidelineSearch>('/encounters/' + encounterId + '/guidelines?topk=' + topk)
 export const getKnowledgeHealth = () => api<{ status: string }>('/knowledge/health')
+
+export interface ReasonablenessTerm {
+  id: string; std_term: string; raw_text: string; category: string; negated: boolean; certainty: string;
+  kind: string; span_start: number; span_end: number; retrieval_keys: string[];
+}
+export interface ReasonablenessGuideline {
+  id: string; parent_chunk_id: string; doc_id: string | null; heading_path: string | null;
+  parent_content: string; matched_child_ids: string[]; relevance: number; relevance_label: string;
+  scores: number[]; seeds: number[]; low_confidence: boolean;
+}
+export interface ReasonablenessFinding {
+  id: string; code: string; severity: 'green' | 'yellow' | 'red'; factor: string; message: string;
+  location: string | null; evidence: unknown[]; suggestion: string | null;
+  highlight_start: number | null; highlight_end: number | null; review_status: string;
+}
+export interface FactorScore { factor: string; score: number; reason: string }
+export interface ReasonablenessRun {
+  id: string; encounter_id: string; document_id: string; state_version: number; total_score: number;
+  grade: string; factor_scores: FactorScore[]; degraded: boolean; degrade_reason: string | null;
+  model_id: string | null; scored_at: number; terms: ReasonablenessTerm[];
+  guidelines: ReasonablenessGuideline[]; findings: ReasonablenessFinding[];
+}
+
+export const getReasonableness = (documentId: string) =>
+  api<ReasonablenessRun | null>('/documents/' + documentId + '/reasonableness')
+export const runReasonableness = (documentId: string) =>
+  api<ReasonablenessRun>('/documents/' + documentId + '/reasonableness', { method: 'POST' }, 120000)
+export const decideReasonablenessFinding = (findingId: string, status: string) =>
+  api<ReasonablenessFinding>('/reasonableness/findings/' + findingId, json('PATCH', { review_status: status }))
