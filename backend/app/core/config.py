@@ -56,8 +56,8 @@ class Settings(BaseSettings):
     review_score_samples: int = 3
     review_score_concurrency: int = 8
     review_guideline_cache_ttl_seconds: int = 300
-    review_min_score: float = 0.4  # 指南检索相似度阈值（cosine）
-    review_min_score_fallback: float = 0.2  # 一段全低于阈值时的二段阈值（HyKGE 二段检索）
+    review_min_score: float = 0.68  # 指南检索相似度阈值（cosine；bge-m3 相关≈0.7+，无关≈0.5）
+    review_min_score_fallback: float = 0.62  # 一段全低于阈值时的二段阈值（HyKGE 二段检索）
     reasonableness_grade_good: int = 85
     reasonableness_grade_fair: int = 70
 
