@@ -5,6 +5,7 @@ import AudioPlayback from '../audio/AudioPlayback.vue'
 import type { ClinicalDocument, DocumentConfirmation, Fact, FactsView, SectionId, Snapshot } from '../completion/types'
 import DocumentEditor from './DocumentEditor.vue'
 import RecordingPanel from './RecordingPanel.vue'
+import KnowledgePanel from './KnowledgePanel.vue'
 import Icon from './Icon.vue'
 import type { useWorkspace } from './useWorkspace'
 
@@ -406,6 +407,7 @@ defineExpose({ save: saveAll, openVersions, downloadCurrent: () => confirmation.
           <button class="text-button" @click="switchStage('facts')">查看确认来源</button></div>
         <label class="field-label" for="defer-reason">未处理事项说明（可选）</label><textarea id="defer-reason" v-model="pendingNote" rows="3" maxlength="2000" :disabled="blocked || !canWrite" placeholder="记录暂不处理或尚未获得信息的原因"></textarea>
         <small class="muted">助手草稿仍需医生核对，确认不等于医院签名。</small>
+        <KnowledgePanel :encounter-id="patient?.id" auto-load />
       </aside></div>
     </section>
     <section id="stage-export" class="stage" role="tabpanel" :hidden="stage !== 'export'">

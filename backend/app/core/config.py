@@ -42,6 +42,10 @@ class Settings(BaseSettings):
     text_model_max_concurrency: int = 4
     text_model_template_delay_ms: int = 0
     completion_candidate_timeout_ms: int = 3000
+    pdf_retrieval_url: str = ""
+    cache_enabled: bool = True
+    knowledge_cache_ttl_seconds: int = 300
+    cache_max_value_bytes: int = 262144
 
     @model_validator(mode="after")
     def production_config(self):
