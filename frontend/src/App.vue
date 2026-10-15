@@ -5,6 +5,7 @@ import type { ClinicalDocument, DocumentConfirmation } from './completion/types'
 import { useWorkspace } from './workstation/useWorkspace'
 import Icon from './workstation/Icon.vue'
 import PaperEditor from './workstation/PaperEditor.vue'
+import ReasonablenessPanel from './workstation/ReasonablenessPanel.vue'
 import RoundWorkbench from './workstation/RoundWorkbench.vue'
 
 const workspace = useWorkspace()
@@ -15,6 +16,7 @@ const readerDocument = ref<ClinicalDocument | null>(null)
 const historyDocument = ref<ClinicalDocument | null>(null)
 const readerType = ref('rounds')
 const preview = ref<DocumentConfirmation | null>(null)
+const dockTab = ref<'write' | 'review'>('write')
 const dockCollapsed = ref(sessionStorage.getItem('neuronote-dock-collapsed') === 'true')
 const dockWide = ref(sessionStorage.getItem('neuronote-dock-wide') === 'true')
 const fontSize = ref(sessionStorage.getItem('neuronote-font') ?? '15')
@@ -259,15 +261,24 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
         <label v-if="rounds.length" class="round-picker">本次查房<select :value="currentRound?.id" :disabled="contextLocked" @change="perform(() => chooseRound(($event.target as HTMLSelectElement).value))">
           <option v-for="item in rounds" :key="item.id" :value="item.id">{{ date(item.occurred_at ?? item.created_at) }} · {{ item.status === 'open' ? '进行中' : '已结束' }}{{ item.owner_id !== user?.id ? ' · 只读' : '' }}</option></select></label>
       </div>
-      <RoundWorkbench v-if="user && patient && currentRound" :key="user.id + '/' + patient.id + '/' + currentRound.id" ref="workbench" :workspace="workspace"
-        :history-text="historyText" :history-time="historyTime" @dirty="documentDirty = $event" @saved="refreshReader" @preview="showPreview"
-        @new-record="perform(newRecord)" @open-round="perform(() => chooseRound($event))" />
-      <template v-else><div class="dock-actions"><button :disabled="!patient || busy" @click="perform(newRecord)"><Icon name="file-plus" />新建本次记录</button></div>
-        <div class="work-steps"><button aria-selected="true"><span>01</span>录入</button><button disabled><span>02</span>核对</button><button disabled><span>03</span>编辑</button><button disabled><span>04</span>确认</button></div>
-        <div class="work-content"><section class="stage"><h2>本次查房输入</h2><p class="section-description">{{ patient ? '新建本次记录后开始录入。' : '登录并选择授权患者后开始查房记录。' }}</p>
-          <label class="field-label">本次查房时间</label><input type="datetime-local" disabled><label class="field-label">口述整理或手工输入</label><textarea rows="10" disabled></textarea></section></div>
-        <div class="work-footer"><div><span class="save-mark"></span>尚未创建记录</div><button class="button button-primary" :disabled="!patient || busy" @click="perform(newRecord)">新建本次记录</button></div>
-      </template>
+      <div class="dock-tabs" role="tablist" aria-label="右侧面板">
+        <button role="tab" id="dock-tab-write" :aria-selected="dockTab === 'write'" @click="dockTab = 'write'">病历书写</button>
+        <button role="tab" id="dock-tab-review" :aria-selected="dockTab === 'review'" @click="dockTab = 'review'">审查病历</button>
+      </div>
+      <div v-show="dockTab === 'write'">
+        <RoundWorkbench v-if="user && patient && currentRound" :key="user.id + '/' + patient.id + '/' + currentRound.id" ref="workbench" :workspace="workspace"
+          :history-text="historyText" :history-time="historyTime" @dirty="documentDirty = $event" @saved="refreshReader" @preview="showPreview"
+          @new-record="perform(newRecord)" @open-round="perform(() => chooseRound($event))" />
+        <template v-else><div class="dock-actions"><button :disabled="!patient || busy" @click="perform(newRecord)"><Icon name="file-plus" />新建本次记录</button></div>
+          <div class="work-steps"><button aria-selected="true"><span>01</span>录入</button><button disabled><span>02</span>核对</button><button disabled><span>03</span>编辑</button><button disabled><span>04</span>确认</button></div>
+          <div class="work-content"><section class="stage"><h2>本次查房输入</h2><p class="section-description">{{ patient ? '新建本次记录后开始录入。' : '登录并选择授权患者后开始查房记录。' }}</p>
+            <label class="field-label">本次查房时间</label><input type="datetime-local" disabled><label class="field-label">口述整理或手工输入</label><textarea rows="10" disabled></textarea></section></div>
+          <div class="work-footer"><div><span class="save-mark"></span>尚未创建记录</div><button class="button button-primary" :disabled="!patient || busy" @click="perform(newRecord)">新建本次记录</button></div>
+        </template>
+      </div>
+      <div v-show="dockTab === 'review'" class="dock-review">
+        <ReasonablenessPanel :document-id="readerDocument?.id" :document="readerDocument" />
+      </div>
     </aside>
     <button id="reopen-dock" class="dock-reopen" :hidden="!dockCollapsed" aria-label="展开病历书写助手" @click="toggleDock"><img src="/brand.png" alt="智写病历·神外明证"><span>展开助手</span></button>
   </div>
