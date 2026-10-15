@@ -1,5 +1,5 @@
-# 指南检索服务（方案C）。构建上下文为 modules/，以便同时带上 pdf分块 的切块数据。
-#   docker build -f modules/pdf检索/Dockerfile -t mrc-rag modules
+# 指南检索服务（方案C）。构建上下文为 backend/modules/，以便同时带上 pdf分块 的切块数据。
+#   docker build -f backend/modules/pdf检索/Dockerfile -t mrc-rag backend/modules
 # 首次需在容器内构建索引（读取 pdf分块 的 jsonl，会下载 BAAI/bge-m3）：
 #   docker run --rm -v mrc-rag-index:/app/pdf检索/index -v mrc-hf:/data/hf mrc-rag \
 #     python scripts/build_index.py

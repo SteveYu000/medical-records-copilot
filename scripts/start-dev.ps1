@@ -34,9 +34,9 @@ if ($InstallDependencies -or -not (Test-Path -LiteralPath (Join-Path $frontendRo
 }
 $nodeExe = (Get-Command node -ErrorAction Stop).Source
 $viteScript = Join-Path $frontendRoot 'node_modules\vite\bin\vite.js'
-# 指南检索服务（modules/pdf检索）需要 chromadb/kuzu/transformers 等依赖；
+# 指南检索服务（backend/modules/pdf检索）需要 chromadb/kuzu/transformers 等依赖；
 # 依次尝试 RAG_PYTHON 环境变量、已知依赖环境、后端解释器。
-$ragRoot = Join-Path $projectRoot 'modules\pdf检索'
+$ragRoot = Join-Path $projectRoot 'backend\modules\pdf检索'
 $ragCandidates = @($env:RAG_PYTHON, 'C:\D\codeEnvironment\pyhonEnv\python3.12.8\python.exe', $pythonExe)
 $ragPython = $null
 foreach ($candidate in $ragCandidates) {
