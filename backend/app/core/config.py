@@ -61,7 +61,8 @@ class Settings(BaseSettings):
     # 影像输入（多模态）：RADAR 等影像推理服务，POST <base>/analyze multipart file -> {findings, impression}
     radar_enabled: bool = True
     radar_base_url: str = ""
-    radar_model_name: str = "DAMO-RADAR"
+    radar_model_name: str = ""  # 留空则取 TEXT_MODEL_NAME
+    radar_api_key: str = ""
     radar_timeout_seconds: int = 120
     radar_max_bytes: int = 64 * 1024 * 1024
     reasonableness_grade_good: int = 85
