@@ -44,6 +44,8 @@ npm run dev
 
 首次安装完成后，也可从项目根目录运行 `./scripts/start-dev.ps1`，后台启动 API、Worker 和前端；需要重新安装依赖时添加 `-InstallDependencies`。`./scripts/stop-dev.ps1` 根据进程 ID、启动时间和程序路径停止本脚本启动的进程，日志保存到 `work/`。
 
+切换分支后使用 `./scripts/start-dev.ps1 -Restart`：即使找不到原终端或启动记录，也会按项目路径、进程树与启动 nonce 恢复停止本项目服务，再启动当前分支。仅停止也可运行 `./scripts/stop-dev.ps1 -Recover`。启动前检查端口，若其他项目占用端口则报告端口和 PID；新服务退出时报告对应日志位置。
+
 ## 测试流程
 
 1. 登录，查询并选择患者，点击“新建本次记录”。
