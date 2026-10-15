@@ -305,7 +305,13 @@ onMounted(() => void action(async () => {
   }
   reportDirty()
 }))
-defineExpose({ save: saveAll, openVersions, downloadCurrent: () => confirmation.value && download(confirmation.value),
+async function reload() {
+  await loadDocuments()
+  const item = documents.value.find(d => d.round_id === currentRound.value?.id)
+  if (item) await openDocument(await api<ClinicalDocument>('/documents/' + item.id))
+}
+defineExpose({ save: saveAll, openVersions, reload,
+  downloadCurrent: () => confirmation.value && download(confirmation.value),
   printCurrent: () => { if (confirmation.value) print(confirmation.value); else message.value = '请先确认当前版本后打印' } })
 </script>
 

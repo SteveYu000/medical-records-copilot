@@ -4,6 +4,7 @@ import { api, type Encounter } from './api'
 import type { ClinicalDocument, DocumentConfirmation } from './completion/types'
 import { useWorkspace } from './workstation/useWorkspace'
 import Icon from './workstation/Icon.vue'
+import PaperEditor from './workstation/PaperEditor.vue'
 import RoundWorkbench from './workstation/RoundWorkbench.vue'
 
 const workspace = useWorkspace()
@@ -55,7 +56,8 @@ async function loadReader() {
   const history = list.filter(d => d.document_type === 'rounds' && d.round_id !== currentRound.value?.id
     && roundTime(d.round_id, d.updated_at) <= cutoff)
     .sort((a, b) => roundTime(b.round_id, b.updated_at) - roundTime(a.round_id, a.updated_at))[0]
-  const latest = type === 'rounds' ? history : list.find(d => d.document_type === type)
+  const draft = list.find(d => d.document_type === 'rounds' && d.round_id === currentRound.value?.id)
+  const latest = type === 'rounds' ? (draft ?? history) : list.find(d => d.document_type === type)
   const [loaded, previous] = await Promise.all([
     latest ? api<ClinicalDocument>('/documents/' + latest.id) : Promise.resolve(null),
     history && history.id !== latest?.id ? api<ClinicalDocument>('/documents/' + history.id) : Promise.resolve(null),
@@ -128,6 +130,17 @@ async function openInfo(type: string) {
       connection.value = '服务连接正常'
     } catch (error) { connection.value = (error as Error).message }
   }
+}
+const centerEditable = computed(() => {
+  const doc = readerDocument.value
+  const round = currentRound.value
+  if (!doc || !round || !user.value || doc.confirmation) return false
+  return doc.round_id === round.id && round.status === 'open' && round.owner_id === user.value.id
+})
+async function onCenterSaved(doc: ClinicalDocument) {
+  readerDocument.value = doc
+  message.value = '本次病历已保存为新的修订版本'
+  await workbench.value?.reload?.()
 }
 function showPreview(value: DocumentConfirmation) {
   if (value.patient_context.encounter_id !== patient.value?.id) { message.value = '确认版不属于当前患者'; return }
@@ -220,9 +233,9 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
           <span>科室：{{ patient?.department || '—' }}</span><span>床号：{{ patient?.bed || '—' }}</span><span>住院号：{{ patient?.hospital_no || '—' }}</span></div>
         <div class="paper-content" :class="'reader-size-' + fontSize">
           <template v-if="preview"><div class="paper-preview-label">助手确认版 v{{ preview.revision }} · 预览，未写回医院</div><pre>{{ preview.text }}</pre></template>
-          <template v-else-if="readerDocument"><div class="course-heading"><strong>{{ date(readerDocument.updated_at ?? 0) }}</strong><b>{{ readerTitle }}</b></div>
-            <p v-for="part in readerDocument.sections" :key="part.id"><strong>{{ part.title }}：</strong>{{ part.text || '［本次未记录］' }}</p>
-            <div v-if="readerDocument.pending_note" class="paper-note">未处理事项：{{ readerDocument.pending_note }}</div>
+          <template v-else-if="readerDocument">
+            <PaperEditor :key="readerDocument.id + '/' + readerDocument.revision" :document="readerDocument"
+              :title="readerTitle" :editable="centerEditable" @saved="onCenterSaved" />
           </template>
           <template v-else><div class="course-heading"><strong>{{ currentRound ? date(currentRound.created_at) : '尚无保存资料' }}</strong><b>{{ readerTitle }}</b></div>
             <p><strong>病情记录：</strong>［尚未提供］</p><p><strong>查体：</strong>［尚未提供］</p><p><strong>诊疗计划：</strong>［尚未提供］</p>
