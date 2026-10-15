@@ -79,6 +79,10 @@ class SearchRequest(BaseModel):
     min_score: float | None = None  # 稠密相似度阈值（cosine）；低于阈值的命中被丢弃
 
 
+class EmbedRequest(BaseModel):
+    texts: list[str]  # 返回归一化向量的文本（用于二级检索的相关度过滤）
+
+
 class FinetuneRequest(BaseModel):
     max_pairs: int = 2000
     eval_pairs: int = 200
@@ -125,6 +129,21 @@ def search(req: SearchRequest) -> dict:
     results = run_search(resources, req.query, req.topk, req.doc, req.min_score)
     return {"query": req.query, "model": resources.model_id, "count": len(results),
             "min_score": req.min_score, "results": results}
+
+
+@app.post("/embed")
+def embed(req: EmbedRequest) -> dict:
+    """文本向量（bge-m3，已 L2 归一化）；供二级检索按 cosine 过滤网络摘要。"""
+    texts = [t for t in req.texts if t and t.strip()]
+    if not texts:
+        return {"model": None, "dim": 0, "vectors": []}
+    try:
+        resources = get_resources()
+    except Exception as exc:  # 索引未建好等
+        raise HTTPException(status_code=503, detail=f"资源未就绪：{exc}")
+    vectors = resources.encoder.encode(texts)
+    return {"model": resources.model_id, "dim": len(vectors[0]) if len(vectors) else 0,
+            "vectors": [[float(x) for x in vector] for vector in vectors]}
 
 
 @app.post("/ingest")

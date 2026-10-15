@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import {
   decideReasonablenessFinding, getReasonableness, runReasonableness,
   type ReasonablenessFinding, type ReasonablenessGuideline, type ReasonablenessRun,
@@ -20,6 +20,7 @@ const severityLabel: Record<string, string> = { red: '红色·法律风险强提
 const degradeLabels: Record<string, string> = {
   model_unavailable: '规则模式（未接文本模型）', history_unavailable: '无既往病历（仅按本次）',
   retrieval_unavailable: '指南检索不可用', no_evidence: '无达到阈值的指南依据',
+  web_unavailable: '二级检索（网络百科）不可用',
 }
 
 async function load() {
@@ -52,9 +53,26 @@ async function decide(item: ReasonablenessFinding, status: string) {
 function escapeHtml(value: string) {
   return (value ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string))
 }
-function highlightTerms(text: string) {
+// 仅「高度错误嫌疑」的红色提示：取其 evidence 引用片段，在正文里标记为红色。
+const redFragments = computed(() => {
+  const out = new Set<string>()
+  for (const finding of run.value?.findings ?? []) {
+    if (finding.severity !== 'red') continue
+    for (const item of (finding.evidence ?? []) as Array<{ quote?: string }>) {
+      if (item?.quote) out.add(item.quote)
+    }
+  }
+  return Array.from(out).sort((a, b) => b.length - a.length)
+})
+function highlightDocument(text: string) {
   let html = escapeHtml(text || '')
+  const reds = redFragments.value
+  for (const fragment of reds) {
+    const esc = escapeHtml(fragment)
+    html = html.split(esc).join('<mark class="red-hit">' + esc + '</mark>')
+  }
   const terms = Array.from(new Set((run.value?.terms ?? []).filter(t => !t.negated).map(t => t.std_term).filter(Boolean)))
+    .filter(term => !reds.includes(term))
   terms.sort((a, b) => b.length - a.length)
   for (const term of terms) {
     const fragment = escapeHtml(term)
@@ -85,7 +103,7 @@ onMounted(() => { if (props.documentId) void load() })
         <span v-for="t in run.terms" :key="t.id" class="reason-chip" :class="t.negated ? 'negated' : ''">{{ t.std_term }}</span></p>
       <div v-if="run && document" class="reason-preview">
         <div v-for="part in document.sections" :key="part.id"><strong>{{ part.title }}：</strong>
-          <span v-html="highlightTerms(part.text)"></span></div>
+          <span v-html="highlightDocument(part.text)"></span></div>
       </div>
       <div v-if="run && run.guidelines.length" class="reason-guidelines-open">
         <div v-for="g in run.guidelines" :key="g.id" class="reason-guideline">
@@ -161,6 +179,8 @@ onMounted(() => { if (props.documentId) void load() })
 .reason-terms { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 13px; margin: 4px 0; }
 .reason-chip { background: #eef3ff; color: #2f6fed; border-radius: 10px; padding: 1px 8px; font-size: 12px; }
 .reason-chip.negated { background: #f2f2f2; color: #8a8f98; text-decoration: line-through; }
-:deep(.term-hit) { background: #ffe3e3; color: #c0392b; border-radius: 3px; padding: 0 2px; }
-:deep(.rag-hit) { background: #ffe3e3; color: #c0392b; border-radius: 3px; padding: 0 2px; }
+/* 病名/RAG 命中为「信息性」高亮（非错误）；仅 red-hit 代表高度错误嫌疑 */
+:deep(.term-hit) { background: #e8f0ff; color: #1c43c6; border-radius: 3px; padding: 0 2px; }
+:deep(.rag-hit) { background: #fff4d6; color: #8a6d3b; border-radius: 3px; padding: 0 2px; }
+:deep(.red-hit) { background: #ffe3e3; color: #c0392b; font-weight: 600; border-radius: 3px; padding: 0 2px; }
 </style>

@@ -55,9 +55,18 @@ class Settings(BaseSettings):
     review_top_parents: int = 5
     review_score_samples: int = 3
     review_score_concurrency: int = 8
+    review_score_prefilter: int = 15  # 粗筛后参与评分的父块数 M（N→M）
+    review_score_batch: int = 10  # 每批评分的父块数（整批一次打分）
     review_guideline_cache_ttl_seconds: int = 300
     review_min_score: float = 0.68  # 指南检索相似度阈值（cosine；bge-m3 相关≈0.7+，无关≈0.5）
     review_min_score_fallback: float = 0.62  # 一段全低于阈值时的二段阈值（HyKGE 二段检索）
+    # 二级检索（网络爬虫，移植 HyKGE search_web）：本地指南 RAG 无依据时，抓 A+医学百科实体摘要
+    reasonableness_web_enable: bool = False
+    reasonableness_web_sim_threshold: float = 0.2  # 查询—摘要 相似度阈值（HyKGE WEB_Filter_SIM_THRESHOLD）
+    reasonableness_web_timeout_seconds: float = 8.0
+    reasonableness_web_proxy: str = ""  # 可选，如 http://user:pass@host:port
+    reasonableness_web_cache_file: str = ""  # 默认 data/web_description_cache.json
+    reasonableness_web_max_entities: int = 10
     # 影像输入（多模态）：RADAR 等影像推理服务，POST <base>/analyze multipart file -> {findings, impression}
     radar_enabled: bool = True
     radar_base_url: str = ""
@@ -88,10 +97,16 @@ class Settings(BaseSettings):
             raise ValueError("Invalid review_top_parents or review_score_samples")
         if not 1 <= self.review_topk_children <= 100 or not 1 <= self.review_score_concurrency <= 32:
             raise ValueError("Invalid review_topk_children or review_score_concurrency")
+        if not 1 <= self.review_score_prefilter <= 200 or not 1 <= self.review_score_batch <= 50:
+            raise ValueError("Invalid review_score_prefilter or review_score_batch")
         if not 0 <= self.reasonableness_grade_fair <= self.reasonableness_grade_good <= 100:
             raise ValueError("Invalid reasonableness grade thresholds")
         if not 0 <= self.review_min_score_fallback <= self.review_min_score <= 1:
             raise ValueError("Invalid review similarity thresholds (0<=fallback<=min<=1)")
+        if not 0 <= self.reasonableness_web_sim_threshold <= 1:
+            raise ValueError("Invalid reasonableness_web_sim_threshold (0..1)")
+        if self.reasonableness_web_proxy and not self.reasonableness_web_proxy.startswith(("http://", "https://")):
+            raise ValueError("Invalid reasonableness_web_proxy")
         if self.radar_base_url and not self.radar_base_url.startswith(("http://", "https://")):
             raise ValueError("Invalid radar_base_url")
         if self.app_env == "production":

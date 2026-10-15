@@ -94,6 +94,14 @@ def clear_cache() -> int:
     return cache.clear(CACHE_NAMESPACE)
 
 
+def embed(texts: list[str]) -> list[list[float]]:
+    """取文本的归一化向量（代理检索服务 /embed）；用于二级检索的相关度过滤。"""
+    cleaned = [t for t in texts if t and t.strip()]
+    if not cleaned:
+        return []
+    return _request("POST", "/embed", json={"texts": cleaned}).get("vectors", [])
+
+
 def guidelines_for_encounter(db, user, encounter_id: str, topk: int = 5) -> dict:
     """按本次住院已确认的临床事实（事实文本）检索指南卡片。"""
     require_encounter(db, user, encounter_id)

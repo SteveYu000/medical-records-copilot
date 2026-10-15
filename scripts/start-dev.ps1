@@ -54,9 +54,16 @@ try {
     if ($ragEnabled) {
         $started += Start-Process -FilePath $ragPython -ArgumentList '-m','uvicorn','api:app','--host','127.0.0.1','--port','8077' -WorkingDirectory $ragRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $workRoot 'rag.stdout.log') -RedirectStandardError (Join-Path $workRoot 'rag.stderr.log')
     }
-    Start-Sleep -Seconds 2
+    # 冷启动可能 >2s 才写出 pid 文件，轮询等待，避免误判。
+    $deadline = (Get-Date).AddSeconds(40)
+    while ((Get-Date) -lt $deadline) {
+        if ((Test-Path -LiteralPath (Join-Path $workRoot 'api-process.json')) -and (Test-Path -LiteralPath (Join-Path $workRoot 'worker-process.json'))) { break }
+        Start-Sleep -Milliseconds 500
+    }
     foreach ($mode in @('api','worker')) {
-        $actualState = Get-Content -LiteralPath (Join-Path $workRoot ($mode + '-process.json')) -Raw | ConvertFrom-Json
+        $statePath = Join-Path $workRoot ($mode + '-process.json')
+        if (-not (Test-Path -LiteralPath $statePath)) { throw "服务 $mode 未在 40 秒内写出状态，请查看 work/ 日志并运行 stop-dev.ps1。" }
+        $actualState = Get-Content -LiteralPath $statePath -Raw | ConvertFrom-Json
         if ($actualState.nonce -ne $nonce) { throw '启动状态与本次会话不匹配。' }
         $started += Get-Process -Id $actualState.pid
     }

@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 
@@ -23,13 +24,16 @@ from app.modules.clinical_facts.models import ClinicalFact
 from app.modules.documents.models import ClinicalDocument
 from app.modules.documents.service import require_document
 from app.modules.patients.models import Encounter
-from app.modules.reasonableness import prompts, retrieval, scoring, text_ai
+from app.modules.knowledge import service as knowledge
+from app.modules.reasonableness import prompts, retrieval, scoring, text_ai, web_search
 from app.modules.reasonableness.models import (
     ReasonablenessFinding,
     ReasonablenessGuideline,
     ReasonablenessRun,
     ReasonablenessTerm,
 )
+
+log = logging.getLogger(__name__)
 
 FACTORS = ("timeline", "completeness", "triad_consistency",
            "history_consistency", "fact_support", "norm_conformance")
@@ -187,9 +191,10 @@ def _build_findings(current_text: str, history_text: str, terms: list[dict], fac
         add("history_hypertension_unverified", "yellow", "history_consistency",
             "既往有高血压，本次未见血压记录。", "请补记本次血压并与既往对照。")
     if "青霉素" in history_text and "青霉素" in current_text:
+        # red 仅用于**高度错误嫌疑**（明确矛盾/患者信息不符）：既往过敏 vs 本次用药。
         add("history_allergy_conflict", "red", "history_consistency",
-            "既往青霉素过敏，本次病历出现青霉素相关用药表述。",
-            "请立即核对用药与过敏史，确认无过敏冲突。",
+            "既往青霉素过敏，本次病历出现青霉素相关用药——高度错误嫌疑，可能构成用药错误。",
+            "请立即核对用药与过敏史，确认无过敏冲突后再提交。",
             [{"kind": "history", "ref": "history", "quote": "青霉素"}])
 
     # 4. 事实—证据支持率
@@ -278,21 +283,17 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
     query = "；".join(dict.fromkeys(query_terms)) or current_text[:120]
     if query_terms:
         try:
-            # 一段：按相似度阈值检索；全部低于阈值 → 二段（HyKGE search 模式：放宽阈值 + 逐病名检索）；再无 → 不知道。
-            parents = retrieval.retrieve(query_terms, settings.review_topk_children, min_score=settings.review_min_score)
-            if not parents:
-                parents = retrieval.retrieve(query_terms, settings.review_topk_children,
-                                             min_score=settings.review_min_score_fallback)
-                for term in dict.fromkeys(t for t in query_terms):
-                    parents += retrieval.retrieve([term], settings.review_topk_children,
-                                                  min_score=settings.review_min_score_fallback)
-            if not parents:
-                parents = retrieval.retrieve(query_terms, settings.review_topk_children)
+            # 一级：本地指南 RAG，按向量相似度阈值过滤；**全部低于阈值**时进入二级：网络爬虫检索。
+            parents = retrieval.retrieve(query_terms, settings.review_topk_children,
+                                         min_score=settings.review_min_score)
             if parents:
-                parents = scoring.score_parents(parents, query, settings.review_score_samples,
-                                                settings.review_score_concurrency)
-                parents.sort(key=lambda p: (-p["relevance"], p["parent_chunk_id"]))
-                guidelines = parents[:settings.review_top_parents]
+                guidelines = scoring.score_parents(parents, query, settings.review_score_samples,
+                                                   settings.review_score_concurrency)[:settings.review_top_parents]
+            elif settings.reasonableness_web_enable:
+                guidelines = _web_guidelines(query_terms, query)
+                if not guidelines:
+                    reasons.append("web_unavailable")
+                    no_evidence = True
             else:
                 no_evidence = True
         except retrieval.RetrievalUnavailable:
@@ -332,6 +333,61 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
           finding_count=len(findings), degraded=bool(reasons))
     db.flush()
     return build_view(db, run)
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    import math
+
+    if not a or not b:
+        return 0.0
+    dot = sum(x * y for x, y in zip(a, b))
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(y * y for y in b))
+    return dot / (norm_a * norm_b) if norm_a and norm_b else 0.0
+
+
+def _web_guidelines(query_terms: list[str], query: str) -> list[dict]:
+    """二级检索（网络爬虫，移植 HyKGE search_web）：抓病名在 A+医学百科的摘要，
+    按“查询—摘要”相似度阈值过滤后作为指南依据；无 embedder 时不过滤、保留全部。"""
+    settings = get_settings()
+    names = list(dict.fromkeys(t for t in query_terms if t and t.strip()))
+    names = names[: settings.reasonableness_web_max_entities]
+    descriptions = web_search.dictionary().search_entity_descriptions(names)
+    if not descriptions:
+        return []
+
+    threshold = settings.reasonableness_web_sim_threshold
+    similarity: dict[str, float] = {}
+    try:
+        vectors = knowledge.embed([query, *descriptions.values()])
+    except Exception as exc:  # noqa: BLE001 - 无 embedder 时退化为不过滤
+        log.warning("二级检索向量化失败，跳过相似度过滤：%s", exc)
+        vectors = []
+    if len(vectors) == len(descriptions) + 1:
+        query_vec = vectors[0]
+        for (name, _text), vector in zip(descriptions.items(), vectors[1:]):
+            similarity[name] = _cosine(query_vec, vector)
+
+    items: list[dict] = []
+    for name, text in descriptions.items():
+        score = similarity.get(name)
+        if score is not None and score < threshold:
+            continue
+        items.append({
+            "parent_chunk_id": f"web:{name}",
+            "doc_id": "web:a-hospital.com",
+            "heading_path": f"A+医学百科 · {name}",
+            "parent_content": text,
+            "matched_child_ids": [],
+            "matched_child_texts": [text],
+            "relevance": round(score, 3) if score is not None else 0.0,
+            "relevance_label": scoring._label(score) if score is not None else "网络来源",
+            "scores": [round(score, 4)] if score is not None else [],
+            "seeds": [],
+            "low_confidence": score is None,
+        })
+    items.sort(key=lambda item: item["relevance"], reverse=True)
+    return items[: settings.review_top_parents]
 
 
 def build_view(db, run: ReasonablenessRun) -> dict:
