@@ -35,6 +35,7 @@ class ChunkStream(httpx.AsyncByteStream):
 @pytest.fixture
 def model_config(monkeypatch):
     monkeypatch.setenv("TEXT_MODEL_PROVIDER", "http")
+    monkeypatch.setenv("TEXT_MODEL_PROTOCOL", "responses")
     monkeypatch.setenv("TEXT_MODEL_BASE_URL", "http://private-model.test/v1")
     monkeypatch.setenv("TEXT_MODEL_NAME", "test-chinese-model")
     monkeypatch.setenv("TEXT_MODEL_API_KEY", "test-key")
@@ -85,6 +86,32 @@ def test_partial_or_failed_responses_are_never_displayed(model_config, monkeypat
     with pytest.raises(ValueError):
         asyncio.run(adapters.text_provider().generate("continuation", {
             "section_id": "objective", "prefix": "查体：", "suffix": ""}, []))
+
+
+def test_chat_wire_format_for_deepseek(monkeypatch):
+    monkeypatch.setenv("TEXT_MODEL_PROVIDER", "http")
+    monkeypatch.setenv("TEXT_MODEL_PROTOCOL", "chat")
+    monkeypatch.setenv("TEXT_MODEL_BASE_URL", "http://private-model.test/v1")
+    monkeypatch.setenv("TEXT_MODEL_NAME", "deepseek-chat")
+    monkeypatch.setenv("TEXT_MODEL_API_KEY", "test-key")
+    get_settings.cache_clear()
+    try:
+        answer = {"text": "右上肢肌力3级。", "fact_ids": ["fact"]}
+
+        def handler(request):
+            assert request.url.path == "/v1/chat/completions"
+            assert request.headers["authorization"] == "Bearer test-key"
+            payload = json.loads(request.content)
+            assert payload["model"] == "deepseek-chat" and payload["stream"] is False
+            assert payload["response_format"] == {"type": "json_object"}
+            assert payload["messages"][0]["role"] == "system" and payload["messages"][1]["role"] == "user"
+            return httpx.Response(200, json={"choices": [
+                {"index": 0, "message": {"role": "assistant", "content": json.dumps(answer, ensure_ascii=False)}}]})
+        install_transport(monkeypatch, handler)
+        assert asyncio.run(adapters.text_provider().generate("continuation", {
+            "section_id": "objective", "prefix": "查体：", "suffix": ""}, [answer])) == answer
+    finally:
+        get_settings.cache_clear()
 
 
 def test_cancel_closes_responses_connection(model_config, monkeypatch):
