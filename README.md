@@ -4,7 +4,7 @@
 
 助手提供“录入 → 事实核对 → 编辑 → 确认”四步流程；本次输入、草稿修订和不可变确认版保存在服务器。支持患者切换前保存、录音故障恢复、候选词与灰色续写、只读历史版本、文本下载和打印。使用方式与新增接口见[工作站说明](docs/workstation.md)。
 
-自动补全后端增加待确认事实、版本化快照、独立病历草稿、审核词表、候选排序、灰色续写和取消反馈。默认使用事实模板，不需要部署文本模型；远程大模型接口统一采用 OpenAI Responses 格式。测试步骤、接口和配置见[自动补全说明](docs/autocomplete.md)。
+自动补全后端增加待确认事实、版本化快照、独立病历草稿、审核词表、候选排序、灰色续写和取消反馈。默认使用事实模板，不需要部署文本模型；远程文本模型默认采用 OpenAI Responses 格式。测试步骤、接口和配置见[自动补全说明](docs/autocomplete.md)。
 
 ## 快速启动：Windows 本地测试
 
@@ -40,7 +40,9 @@ npm run dev
 
 访问 <http://127.0.0.1:5173>。测试账号 `doctor`、`other`、`admin` 的密码均为 `demo-change-me`。doctor 只拥有内科测试患者，other 只拥有外科测试患者；管理员具有全院测试数据权限。演示数据全部为虚构记录，需显式导入，生产配置禁止导入。
 
-默认 `ASR_PROVIDER=demo` 只输出明确标注的演示文本，便于不依赖 GPU 验证流程。它不识别实际录音。
+测试版配置默认使用百炼北京地域的 `qwen3-asr-flash` API，无需本地 GPU。在 `backend/.env` 填写 `ASR_API_KEY` 后重启 API 和 Worker。缺少密钥时，页面显示配置提示，录音仍会保存并可回听；识别任务明确失败，不生成演示转写。完整配置见[语音 API 说明](docs/asr-api.md)。
+
+需要完全离线测试流程时可显式设置 `ASR_PROVIDER=demo` 并重启；该模式只输出带演示标记的合成文本，不识别实际录音。
 
 首次安装完成后，也可从项目根目录运行 `./scripts/start-dev.ps1`，后台启动 API、Worker 和前端；需要重新安装依赖时添加 `-InstallDependencies`。`./scripts/stop-dev.ps1` 根据进程 ID、启动时间和程序路径停止本脚本启动的进程，日志保存到 `work/`。
 
@@ -85,7 +87,26 @@ npm run dev
 
 生产 CSP 需要允许 `'wasm-unsafe-eval'`，已写入 `frontend/nginx.conf`；仅允许 WASM 编译。第三方许可随构建保存在 `THIRD_PARTY_NOTICES.txt`。
 
-## 真实 Qwen3-ASR
+## 语音识别 API（测试版默认）
+
+在 `backend/.env` 配置：
+
+```dotenv
+ASR_PROVIDER=qwen_flash
+ASR_MODEL=qwen3-asr-flash
+ASR_API_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+ASR_API_KEY=在本机填写北京地域的百炼密钥
+ASR_LANGUAGE=auto
+ASR_API_SLICE_SECONDS=60
+ASR_API_TIMEOUT_SECONDS=120
+ASR_API_ENABLE_ITN=false
+```
+
+保存后在项目根目录运行 `./scripts/start-dev.ps1 -Restart`。密钥仅由后端读取，也支持 `DASHSCOPE_API_KEY`；识别请求会将录音分段发送至所配置的百炼服务。已有的演示转写保留，点击“重新转写”创建新的 API 识别版本。
+
+浏览器仍采集 Opus / Ogg、64 kbps、语音优化音频。Worker 解码为 WAV 后按 60 秒分段调用；时长可设为 1–180 秒，避免超过 API 的单次输入限制。该模型的官方协议为 Chat Completions 语音请求，单独封装于 ASR 适配器；文本模型继续使用各自协议配置。API 不提供逐字时间戳，回听定位为音频分段起点。详见[配置、限制及故障处理](docs/asr-api.md)。
+
+## 本地 Qwen3-ASR（可选）
 
 在独立 Worker 环境安装 `pip install -e '.[asr]'`，配置 backend/.env：
 
@@ -109,7 +130,9 @@ docker compose up --build -d
 docker compose exec api python -m app.cli seed-demo
 ```
 
-访问 <http://localhost:8080>。数据库和 Redis 不映射主机端口，API、Worker 共用私有音频卷。数据库迁移在 API 启动前完成。开启 GPU 识别需在根目录 `.env` 设置 `ASR_PROVIDER=qwen`，并使用具备 NVIDIA Container Toolkit 的环境：
+Compose 的语音密钥填写在项目根目录 `.env` 的 `ASR_API_KEY`，与本地脚本使用的 `backend/.env` 分开；修改后运行 `docker compose up -d --force-recreate api worker`。
+
+访问 <http://localhost:8080>。数据库和 Redis 不映射主机端口，API、Worker 共用私有音频卷。数据库迁移在 API 启动前完成。开启 GPU 识别需在根目录 `.env` 设置 `ASR_PROVIDER=qwen`、本地 `ASR_MODEL` 路径和 `ASR_LANGUAGE=Chinese`，并使用具备 NVIDIA Container Toolkit 的环境：
 
 ```powershell
 docker compose -f compose.yml -f compose.qwen.yml up --build -d

@@ -7,8 +7,15 @@ x-backend: &backend
     REDIS_URL: redis://redis:6379/0
     STORAGE_ROOT: /data/audio
     TASK_MODE: celery
-    ASR_PROVIDER: ${ASR_PROVIDER:-demo}
-    ASR_MODEL: ${ASR_MODEL:-Qwen/Qwen3-ASR-1.7B}
+    ASR_PROVIDER: ${ASR_PROVIDER:-qwen_flash}
+    ASR_MODEL: ${ASR_MODEL:-qwen3-asr-flash}
+    ASR_API_BASE_URL: ${ASR_API_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
+    ASR_API_KEY: ${ASR_API_KEY:-}
+    DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+    ASR_API_TIMEOUT_SECONDS: ${ASR_API_TIMEOUT_SECONDS:-120}
+    ASR_API_SLICE_SECONDS: ${ASR_API_SLICE_SECONDS:-60}
+    ASR_API_ENABLE_ITN: ${ASR_API_ENABLE_ITN:-false}
+    ASR_LANGUAGE: ${ASR_LANGUAGE:-auto}
     ASR_ALIGNER: ${ASR_ALIGNER:-Qwen/Qwen3-ForcedAligner-0.6B}
     ASR_DEVICE: ${ASR_DEVICE:-cuda:0}
     COOKIE_SECURE: ${COOKIE_SECURE:-false}

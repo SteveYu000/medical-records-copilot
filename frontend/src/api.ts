@@ -54,6 +54,7 @@ export interface Review {
 }
 export interface RuntimeConfig {
   asr_provider: string; text_model_provider: string; text_model_protocol?: string;
+  asr_model?: string; asr_api_configured?: boolean;
   max_recording_seconds: number; max_pending_bytes: number;
 }
 export interface GuidelineHit {

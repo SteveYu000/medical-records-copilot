@@ -343,7 +343,7 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
     <div class="info-heading"><h2 id="info-title">{{ infoType === 'connection' ? '接口与当前环境' : infoType === 'preferences' ? '正文阅读字号' : '智写病历·神外明证' }}</h2>
       <button class="round-control" aria-label="关闭说明" @click="infoDialog?.close()"><Icon name="x" /></button></div>
     <template v-if="infoType === 'connection'"><p>{{ connection }}</p><div class="info-row"><span>身份与患者权限</span><span class="badge badge-blue">{{ user ? '已登录授权账号' : '等待登录' }}</span></div>
-      <div class="info-row"><span>录音编码</span><span class="badge badge-mint">WASM libopus · 64 kbps · 语音优化</span></div><div class="info-row"><span>语音转写</span><span class="badge badge-neutral">{{ config?.asr_provider === 'demo' ? '演示输出' : config?.asr_provider || '未连接' }}</span></div>
+      <div class="info-row"><span>录音编码</span><span class="badge badge-mint">WASM libopus · 64 kbps · 语音优化</span></div><div class="info-row"><span>语音转写</span><span class="badge badge-neutral">{{ config?.asr_provider === 'demo' ? '演示输出' : config?.asr_model || config?.asr_provider || '未连接' }}{{ config?.asr_provider === 'qwen_flash' ? ' · API' : '' }}</span></div>
       <div class="info-row"><span>自动补全</span><span class="badge badge-neutral">{{ config?.text_model_provider === 'template' ? '事实模板模式' : config?.text_model_protocol === 'chat' ? 'Chat Completions 模型接口' : 'Responses 文本模型接口' }}</span></div>
       <div class="info-row"><span>医院 HIS / EMR</span><span class="badge badge-amber">尚未接入</span></div><p>草稿与确认版保存于当前服务。医院签名与写回需要接入院内接口。</p></template>
     <template v-else-if="infoType === 'preferences'"><p>仅调整阅读区字号，不改变病历内容。</p><label class="settings-row">正文阅读字号<select v-model="fontSize" aria-label="正文阅读字号" @change="setFont">

@@ -13,8 +13,8 @@ from app.modules.clinical_facts.router import router as clinical_facts
 from app.modules.completion.router import router as completion
 from app.modules.documents.router import router as documents
 from app.modules.identity.router import router as identity
-from app.modules.knowledge.router import router as knowledge
 from app.modules.imaging.router import router as imaging
+from app.modules.knowledge.router import router as knowledge
 from app.modules.patients.router import router as patients
 from app.modules.reasonableness.router import router as reasonableness
 from app.modules.recordings.router import router as recordings
@@ -73,7 +73,10 @@ def ready():
 @app.get("/api/config", tags=["config"])
 def config():
     settings = get_settings()
-    return {"asr_provider": settings.asr_provider, "codec": "opus", "bitrate": 64000,
+    asr_model = settings.asr_model if settings.asr_provider == "qwen_flash" else ("demo" if settings.asr_provider == "demo" else "Qwen3-ASR（本地）")
+    return {"asr_provider": settings.asr_provider, "asr_model": asr_model,
+            "asr_api_configured": bool(settings.asr_api_key.strip() or settings.dashscope_api_key.strip()),
+            "codec": "opus", "bitrate": 64000,
             "application": "voip", "signal": "voice", "channels": 1, "container": "ogg",
             "text_model_provider": settings.text_model_provider,
             "text_model_protocol": settings.text_model_protocol,

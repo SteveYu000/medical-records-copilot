@@ -22,6 +22,14 @@ class ASRProvider(Protocol):
     def transcribe(self, audio: Path) -> ASRResult: ...
 
 
+class ASRServiceError(ValueError):
+    """A safe, user-facing provider error without credentials or response bodies."""
+
+    def __init__(self, message: str, *, retryable: bool = True):
+        super().__init__(message)
+        self.retryable = retryable
+
+
 class DemoASR:
     def transcribe(self, audio):
         with wave.open(str(audio), "rb") as wav:
@@ -96,4 +104,11 @@ class QwenASR:
 
 @lru_cache
 def asr_provider() -> ASRProvider:
-    return DemoASR() if get_settings().asr_provider == "demo" else QwenASR()
+    provider = get_settings().asr_provider
+    if provider == "demo":
+        return DemoASR()
+    if provider == "qwen_flash":
+        from app.modules.transcription.qwen_flash import QwenFlashASR
+
+        return QwenFlashASR()
+    return QwenASR()

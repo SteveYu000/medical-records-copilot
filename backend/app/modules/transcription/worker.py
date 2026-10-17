@@ -10,7 +10,7 @@ from app.modules.audio.processing import decode_and_validate, remux_for_playback
 from app.modules.audio.service import assemble, save_asset
 from app.modules.audit.service import audit
 from app.modules.recordings.service import mark_audio, processing_manifest
-from app.modules.transcription.adapters import asr_provider
+from app.modules.transcription.adapters import ASRServiceError, asr_provider
 from app.modules.transcription.models import TranscriptionJob
 from app.modules.transcription.service import claim, persist_transcript, renew_lease
 
@@ -79,7 +79,8 @@ def run_job(job_id: str):
             job = lock_row(db, TranscriptionJob, job_id)
             if job.lease_token == token and job.status == "processing":
                 job.error = message
-                if job.attempts < get_settings().job_max_attempts:
+                retryable = not isinstance(error, ASRServiceError) or error.retryable
+                if retryable and job.attempts < get_settings().job_max_attempts:
                     job.status = "queued"
                     job.next_attempt_at = time.time() + min(300, 10 * 2 ** job.attempts)
                     job.dispatched_at = 0

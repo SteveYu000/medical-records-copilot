@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,12 +12,18 @@ class Settings(BaseSettings):
     storage_root: Path = Path("data/audio")
     redis_url: str = "redis://localhost:6379/0"
     task_mode: str = "local"  # local CLI worker or celery; never run ASR in HTTP requests
-    asr_provider: str = "demo"
-    asr_model: str = "Qwen/Qwen3-ASR-1.7B"
+    asr_provider: str = "qwen_flash"
+    asr_model: str = "qwen3-asr-flash"
     asr_aligner: str = "Qwen/Qwen3-ForcedAligner-0.6B"
     asr_device: str = "cuda:0"
-    asr_language: str = "Chinese"
+    asr_language: str = "auto"
     asr_slice_seconds: int = 240
+    asr_api_base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    asr_api_key: str = Field(default="", repr=False)
+    dashscope_api_key: str = Field(default="", repr=False)
+    asr_api_timeout_seconds: int = 120
+    asr_api_slice_seconds: int = 60
+    asr_api_enable_itn: bool = False
     session_hours: int = 8
     session_idle_seconds: int = 1800
     cookie_secure: bool = False
@@ -79,8 +85,18 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def production_config(self):
-        if self.task_mode not in {"local", "celery"} or self.asr_provider not in {"demo", "qwen"}:
+        if self.task_mode not in {"local", "celery"} or self.asr_provider not in {"demo", "qwen", "qwen_flash"}:
             raise ValueError("Invalid task_mode or asr_provider")
+        if not 5 <= self.asr_api_timeout_seconds <= 600 or not 1 <= self.asr_api_slice_seconds <= 180:
+            raise ValueError("Invalid ASR API timeout or slice duration")
+        if self.asr_provider == "qwen_flash":
+            from urllib.parse import urlsplit
+
+            endpoint = urlsplit(self.asr_api_base_url)
+            if endpoint.scheme not in {"https", "http"} or not endpoint.hostname or endpoint.username or endpoint.password or endpoint.query or endpoint.fragment:
+                raise ValueError("ASR API requires a valid base URL without credentials, query or fragment")
+            if not self.asr_model.strip():
+                raise ValueError("ASR API requires a model name")
         if self.text_model_provider not in {"template", "http"}:
             raise ValueError("Invalid text_model_provider")
         if self.text_model_protocol not in {"responses", "chat"}:

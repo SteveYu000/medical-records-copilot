@@ -6,6 +6,8 @@ const { ready, user, username, password, config, message, query, patients, total
 </script>
 <template>
 <div class="recording-panel"><h3>查房录音</h3><p class="input-footnote">Opus · 64 kbps · 单声道 · 语音优化</p><div class="capture-controls">
+<p v-if="config?.asr_provider === 'qwen_flash'" class="input-footnote">语音识别：{{ config.asr_model || 'qwen3-asr-flash' }} · API</p>
+<p v-if="config?.asr_provider === 'qwen_flash' && config.asr_api_configured === false" class="notice" role="status" aria-label="语音服务配置">请在后端配置语音识别 API Key，并重启服务。</p>
 <button :disabled="locked || currentRound?.status !== 'open' || currentRound.owner_id !== user?.id" @click="startRecording">开始录音</button>
         <button :disabled="phase !== 'recording'" @click="stopRecording">停止录音</button>
         <span> {{ status[phase] }} / {{ time(elapsed) }}</span>
@@ -44,6 +46,8 @@ const { ready, user, username, password, config, message, query, patients, total
             <label>ASR 原始文本<textarea :value="transcript.text" readonly rows="9"></textarea></label>
             <label>人工修订（当前 v{{ review.revision }}）<textarea v-model="draft" rows="9" @input="acknowledged = []"></textarea></label>
           </div>
+          <p v-if="transcript.segments.some(segment => segment.alignment === 'slice_only')" class="input-footnote">回听按音频分段定位，非逐字时间戳。</p>
+          <p v-if="!transcript.text.trim()" class="input-footnote">未识别到文字，请回听录音后检查或重新转写。</p>
           <p>点击片段回听：<button v-for="(segment, index) in transcript.segments" :key="index" :disabled="!audio?.ready" @click="seek(segment.start)">{{ segment.start.toFixed(1) }} 秒 {{ segment.text }}</button></p>
           <ul><li v-for="suggestion in review.suggestions" :key="suggestion.id">
             {{ suggestion.original }} → {{ suggestion.replacement }}；{{ suggestion.basis }} / {{ suggestion.status }}
