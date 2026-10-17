@@ -13,6 +13,7 @@ class EvidenceBinding(BaseModel):
     request_id: str
     text: str = Field(max_length=1000)
     fact_ids: list[str] = Field(max_length=20)
+    source_ids: list[str] = Field(default_factory=list, max_length=4)
     requires_review: bool = True
 
 

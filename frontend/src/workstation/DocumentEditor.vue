@@ -8,12 +8,11 @@ import { api, json } from '../api'
 import { CompletionCoordinator } from '../completion/coordinator'
 import { GhostExtension, ghostKey } from '../completion/ghost'
 import type { Candidate, ClinicalDocument, CompletionResult, SectionId } from '../completion/types'
-const props = defineProps<{ document: ClinicalDocument; termVersion: number; active: boolean; readonly?: boolean;
+const props = defineProps<{ document: ClinicalDocument; active: boolean; readonly?: boolean;
   singleSection?: SectionId; inputId?: string; label?: string }>()
 const emit = defineEmits<{ dirty: [value: boolean]; error: [message: string] }>()
 const document = ref<ClinicalDocument | null>(props.document)
 const sectionId = ref<SectionId>(props.singleSection ?? props.document.sections[0]!.id)
-const termVersion = computed(() => props.termVersion)
 const editor = shallowRef<Editor>()
 const ghost = ref<CompletionResult | null>(null)
 const candidateResult = ref<CompletionResult | null>(null)
@@ -53,7 +52,8 @@ function openDocument(value: ClinicalDocument) {
       const prefix = instance.state.doc.textBetween(0, from, '\n').slice(-8000)
       const suffix = instance.state.doc.textBetween(from, instance.state.doc.content.size, '\n').slice(0, 1000)
       return { document_revision: doc.revision, section_id: sectionId.value, prefix, suffix, cursor: from,
-        snapshot_id: doc.snapshot_id, term_version: termVersion.value }
+        snapshot_id: doc.snapshot_id,
+        document_sections: doc.sections.filter(s => s.id !== sectionId.value).map(s => ({ id: s.id, text: s.text.slice(0, 4000) })) }
     },
     candidates: (value, ranked) => {
       // Navigation freezes the visible order, even if the model finishes afterwards.
@@ -65,7 +65,7 @@ function openDocument(value: ClinicalDocument) {
       ghost.value = value
       editor.value?.view.dispatch(editor.value.state.tr.setMeta(ghostKey, { position: value.cursor, text: value.text }))
     },
-    status: value => { hint.value = value },
+    status: value => { hint.value = value; if (value) error.value = '' },
     error: caught => { error.value = caught.message; hint.value = '' },
   })
   editor.value = new Editor({
@@ -170,7 +170,8 @@ async function accept(result: CompletionResult, text: string, replaceChars: numb
     view.dispatch(closeHistory(view.state.tr))
     accepted.push({ id: result.request_id, candidateId, text })
     if (!candidateId && section.value) {
-      section.value.bindings.push({ request_id: result.request_id, text, fact_ids: result.fact_ids ?? [], requires_review: true })
+      section.value.bindings.push({ request_id: result.request_id, text, fact_ids: result.fact_ids ?? [],
+        source_ids: result.source_ids ?? [], requires_review: true })
     }
     await nextTick()
   } catch (caught) { error.value = (caught as Error).message; coordinator?.cancel() }
@@ -185,7 +186,6 @@ async function acceptGhost() {
 
 watch(() => props.document, value => { coordinator?.cancel(); document.value = value })
 watch(() => props.active, value => { if (value) coordinator?.changed(false); else coordinator?.cancel() })
-watch(() => props.termVersion, () => coordinator?.changed(false))
 watch(() => props.readonly, value => { coordinator?.cancel(); editor.value?.setEditable(!value, false) })
 watch(error, value => { if (value) emit('error', value) })
 onMounted(() => openDocument(props.document))
@@ -213,9 +213,19 @@ defineExpose({ flush: persistSection, cancel: () => coordinator?.cancel(),
       <span>{{ hint }}</span><button v-if="ghost?.text" class="text-button" :disabled="accepting"
         @mousedown.prevent @click="acceptGhost">接受续写 · Tab</button>
     </div>
+    <details v-if="ghost?.evidence_quotes?.length" class="input-footnote">
+      <summary>查看续写参考原文</summary>
+      <p v-for="(item, index) in ghost.evidence_quotes" :key="index">{{ item.quote }}</p>
+    </details>
+    <p v-if="error" class="completion-error" role="alert" aria-label="补全错误">{{ error }}</p>
     <p v-if="!singleSection" class="input-footnote">↑↓ 选择 · Enter 接受候选 · Tab 接受续写 · Esc 关闭 · Ctrl/Cmd+Z 撤销</p>
     <div v-if="section?.bindings.length" class="inline-notice">
-      <p v-for="binding in section.bindings" :key="binding.request_id">续写来源：{{ binding.text }} · 待医生核对</p>
+      <p v-for="binding in section.bindings" :key="binding.request_id">已接受模型续写：{{ binding.text }} · 待医生核对</p>
     </div>
   </div>
 </template>
+
+<style scoped>
+.completion-error { color: #a23b3b; font: 13px/1.7 var(--font); margin: 8px 0; }
+@media print { .completion-error { display: none !important; } }
+</style>

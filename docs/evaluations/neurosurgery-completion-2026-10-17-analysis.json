@@ -1,0 +1,90 @@
+{
+  "by_condition": {
+    "prefix_only": {
+      "candidates": {
+        "requests": 48,
+        "displayed": 19,
+        "app_p50_ms": 1641,
+        "app_p95_ms": 3219,
+        "displayed_p50_ms": 1369,
+        "displayed_p95_ms": 2931,
+        "exact_match_probes": 8
+      },
+      "continuation": {
+        "requests": 48,
+        "displayed": 0,
+        "app_p50_ms": 328,
+        "app_p95_ms": 1953,
+        "displayed_p50_ms": null,
+        "displayed_p95_ms": null,
+        "exact_match_probes": 0
+      }
+    },
+    "patient_facts": {
+      "candidates": {
+        "requests": 48,
+        "displayed": 26,
+        "app_p50_ms": 1453,
+        "app_p95_ms": 3453,
+        "displayed_p50_ms": 1525,
+        "displayed_p95_ms": 2510,
+        "exact_match_probes": 15
+      },
+      "continuation": {
+        "requests": 48,
+        "displayed": 43,
+        "app_p50_ms": 2469,
+        "app_p95_ms": 4000,
+        "displayed_p50_ms": 3038,
+        "displayed_p95_ms": 4600,
+        "exact_match_probes": 1
+      }
+    }
+  },
+  "case_lengths": {
+    "severe-tbi-exam": 144,
+    "midbrain-tbi-exam": 133,
+    "pica-avm-course": 121,
+    "brain-metastasis-course": 132
+  },
+  "late_candidates": [
+    {
+      "case_id": "severe-tbi-exam",
+      "condition": "prefix_only",
+      "cursor": 66,
+      "visible_ms": 3025
+    },
+    {
+      "case_id": "severe-tbi-exam",
+      "condition": "patient_facts",
+      "cursor": 111,
+      "visible_ms": 3603
+    }
+  ],
+  "observed_unsupported": [
+    {
+      "case_id": "severe-tbi-exam",
+      "cursor": 133,
+      "prefix": "体温36.5℃，心率85次/分，呼吸24次/分，血压145/90 mmHg。患者昏迷，刺痛不睁眼，刺痛躲避，GCS评分6分。右额颞顶颅骨缺损，骨窗区压力较高，枕部可见皮下瘀斑。双侧鼻腔及右侧外耳道可见新鲜血液，颈部明显抵抗感。头部硬膜外引流管1根，可见血性液体引出，",
+      "text": "双侧瞳孔等大，对光反应无明显异常。",
+      "evidence_quotes": [
+        {
+          "source_id": "b3394c54-bb94-41d4-8ce8-de6f13e65e40",
+          "quote": "瞳孔光反应无明显异常。"
+        }
+      ]
+    },
+    {
+      "case_id": "pica-avm-course",
+      "cursor": 47,
+      "prefix": "患者取俯卧位，采用枕下正中入路，先切除小脑表面动静脉畸形，再显露小脑后下动脉远端动脉瘤，以2枚",
+      "text": "瘤夹完成夹闭，术中确认动脉瘤夹闭满意",
+      "evidence_quotes": [
+        {
+          "source_id": "82c096a9-3da4-44cc-a32d-73301ea0ca39",
+          "quote": "动脉瘤颈用两枚瘤夹完成夹闭。"
+        }
+      ]
+    }
+  ]
+}

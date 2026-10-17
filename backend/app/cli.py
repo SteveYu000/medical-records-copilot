@@ -20,13 +20,17 @@ def seed_demo():
         raise SystemExit("生产环境禁止导入演示数据")
     with session_factory().begin() as db:
         for username, name, department, role in [
-            ("doctor", "测试医生", "内科", "doctor"),
+            ("doctor", "测试医生", "神经外科", "doctor"),
             ("other", "其他科室测试医生", "外科", "doctor"),
             ("admin", "测试管理员", "测试", "admin"),
         ]:
-            if db.scalar(select(User.id).where(User.username == username)) is None:
+            existing = db.scalar(select(User).where(User.username == username))
+            if existing is None:
                 db.add(User(username=username, name=name, department=department, role=role,
                             password_hash=hash_password("demo-change-me")))
+            elif existing.name == name and existing.role == role and username == "doctor":
+                # Migrate only the known demo account; preserve its password and permissions.
+                existing.department = department
         db.flush()
         sync_encounters(db, DemoHospitalAdapter())
         seed_terms(db)

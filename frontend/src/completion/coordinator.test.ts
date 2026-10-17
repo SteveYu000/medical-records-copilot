@@ -5,7 +5,7 @@ import type { CompletionResult, RequestContext } from './types'
 
 vi.mock('./client', () => ({ cancelCompletion: vi.fn(), completionRequest: vi.fn(), continuationRequest: vi.fn() }))
 const base = { document_revision: 0, section_id: 'objective' as const, prefix: '查体：', suffix: '', cursor: 4,
-  snapshot_id: 'snapshot', term_version: 1 }
+  snapshot_id: 'snapshot' }
 const result = (body: RequestContext): CompletionResult => ({ ...body, status: 'ready', provider: 'test', candidates: [] })
 
 describe('completion input lifecycle', () => {
@@ -18,13 +18,14 @@ describe('completion input lifecycle', () => {
   })
   afterEach(() => { coordinator?.dispose(); vi.useRealTimers(); vi.clearAllMocks() })
 
-  it('shows the base candidates within the shared three second budget', async () => {
+  it('calls the model once and displays candidates within the three second budget', async () => {
     const handlers = callbacks(); coordinator = new CompletionCoordinator('document', handlers)
     coordinator.changed()
     await vi.advanceTimersByTimeAsync(150)
     expect(handlers.candidates).toHaveBeenCalledWith(expect.objectContaining({ status: 'ready' }), false)
     const request = vi.mocked(completionRequest).mock.calls[0]![2]
     expect(request.remaining_budget_ms).toBe(2850)
+    expect(completionRequest).toHaveBeenCalledTimes(1)
   })
 
   it('ignores a response delivered after the three second deadline', async () => {

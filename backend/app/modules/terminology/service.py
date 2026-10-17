@@ -82,12 +82,18 @@ def candidates(db, user, document_type, section, prefix, limit=8):
             "concept": item.concept, "mutual_group": item.mutual_group, "fact_ids": [],
             "source": item.source, "requires_review": True, "match_length": longest})
     found.sort(key=lambda item: (-item["match_length"], item["text"]))
-    return [{k: v for k, v in item.items() if k != "match_length"} for item in found[:limit]]
+    # Several reviewed triggers can point to one expression. Keep its strongest match
+    # and the matching entry ID so acceptance still refers to an audited candidate.
+    unique = {}
+    for item in found:
+        unique.setdefault((item["text"], item["concept"], item["mutual_group"]), item)
+    return [{k: v for k, v in item.items() if k != "match_length"} for item in list(unique.values())[:limit]]
 
 
 def seed_terms(db):
     samples = [
         ("神志", "神志清楚", "objective", "意识状态"), ("神志", "神志不清", "objective", "意识状态"),
+        ("神智", "神志清楚", "objective", "意识状态"), ("神智", "神志不清", "objective", "意识状态"),
         ("头", "头痛", "subjective", "症状"), ("头", "头晕", "subjective", "症状"),
         ("肌", "肌力", "objective", None), ("瞳", "瞳孔", "objective", None),
         ("呼吸", "呼吸音", "objective", None), ("拟", "拟完善检查", "plan", None),
@@ -95,10 +101,11 @@ def seed_terms(db):
     ]
     changed = False
     for trigger, text, section, group in samples:
-        if db.scalar(select(TermEntry.id).where(TermEntry.text == text, TermEntry.is_demo.is_(True))):
+        if db.scalar(select(TermEntry.id).where(TermEntry.text == text, TermEntry.trigger == trigger,
+                                              TermEntry.is_demo.is_(True))):
             continue
         db.add(TermEntry(department="*", document_types=["rounds", "admission", "transfer", "discharge"],
-            sections=[section], concept=trigger, trigger=trigger, text=text, mutual_group=group,
+            sections=[section], concept="神志" if trigger == "神智" else trigger, trigger=trigger, text=text, mutual_group=group,
             status="approved", source="内置测试词表；上线前需院内审核", is_demo=True))
         changed = True
     if changed:

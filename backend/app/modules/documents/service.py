@@ -123,10 +123,11 @@ def save_document(db, user, document_id, body):
                 CompletionFeedback.request_id == run.id, CompletionFeedback.action == "accepted")):
                 fail(422, "来源绑定必须是本章节已接受的续写")
             result = run.result or {}
-            if binding.text != result.get("text") or binding.fact_ids != result.get("fact_ids"):
+            if (binding.text != result.get("text") or binding.fact_ids != result.get("fact_ids")
+                or binding.source_ids != result.get("source_ids", [])):
                 fail(422, "来源绑定与已校验续写不符")
             bindings.append({**binding.model_dump(), "requires_review": True,
-                             "source_snapshot_id": run.context.get("snapshot_id"),
+                             "source_snapshot_id": run.context.get("evidence_snapshot_id", run.context.get("snapshot_id")),
                              "text_present": binding.text in text})
         sections.append({"id": section.id, "title": expected[section.id], "editor_json": section.editor_json,
                          "text": text, "bindings": bindings})

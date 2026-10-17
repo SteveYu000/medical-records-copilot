@@ -1,0 +1,129 @@
+{
+  "manifest": {
+    "created_at": "2026-10-17T11:30:46.529175+00:00",
+    "model": "deepseek-flash",
+    "endpoint": "https://api.deepseek.com",
+    "protocol": "responses",
+    "reasoning_effort": "none",
+    "prompt_version": "neurosurgery-next-span-v4",
+    "provider_source_sha256": "1963359621a7814a620c081ccd5057853f7b544d0fd67e55f7fe134086af5e05",
+    "dataset_sha256": "1e10f023b8069ba260195a0bbdcfb624d0677e02aa06857f771829fba72713e0",
+    "cases": [
+      "severe-tbi-exam",
+      "midbrain-tbi-exam",
+      "pica-avm-course",
+      "brain-metastasis-course"
+    ],
+    "probes_per_case": 12,
+    "conditions": [
+      "prefix_only",
+      "patient_facts"
+    ],
+    "host": "Windows",
+    "measurement": "Real model + in-process HTTP app. Excludes browser/network-to-app/rendering. Adds debounce 150/600 ms arithmetically.",
+    "selection": "Whole insertion exact reference match; best positive net saving (oracle). Characters are not pinyin keystrokes."
+  },
+  "request_count": 192,
+  "latency": {
+    "candidates": {
+      "requests": 96,
+      "statuses": {
+        "empty": 35,
+        "ready": 47,
+        "timeout": 8,
+        "unavailable": 6
+      },
+      "app_p50_ms": 1468,
+      "app_p95_ms": 3312,
+      "visible_p95_ms": 3462,
+      "max_app_ms": 3750,
+      "late_candidates_discarded": 2,
+      "exact_match_probes": 23
+    },
+    "continuation": {
+      "requests": 96,
+      "statuses": {
+        "empty": 53,
+        "ready": 43
+      },
+      "app_p50_ms": 1938,
+      "app_p95_ms": 3843,
+      "visible_p95_ms": 4443,
+      "max_app_ms": 4359,
+      "late_candidates_discarded": 0,
+      "exact_match_probes": 1
+    }
+  },
+  "replay": {
+    "prefix_only": [
+      {
+        "baseline_characters": 530,
+        "manually_typed_characters": 530,
+        "characters_saved": 0,
+        "characters_saved_pct": 0,
+        "selection_actions": 0,
+        "proxy_actions_reduced_pct": 0,
+        "accepted_insertions": 0,
+        "visited_probes": 48,
+        "pause_ms": 800
+      },
+      {
+        "baseline_characters": 530,
+        "manually_typed_characters": 518,
+        "characters_saved": 12,
+        "characters_saved_pct": 2.3,
+        "selection_actions": 6,
+        "proxy_actions_reduced_pct": 1.1,
+        "accepted_insertions": 3,
+        "visited_probes": 48,
+        "pause_ms": 2000
+      },
+      {
+        "baseline_characters": 530,
+        "manually_typed_characters": 510,
+        "characters_saved": 20,
+        "characters_saved_pct": 3.8,
+        "selection_actions": 10,
+        "proxy_actions_reduced_pct": 1.9,
+        "accepted_insertions": 5,
+        "visited_probes": 48,
+        "pause_ms": 120000
+      }
+    ],
+    "patient_facts": [
+      {
+        "baseline_characters": 530,
+        "manually_typed_characters": 530,
+        "characters_saved": 0,
+        "characters_saved_pct": 0,
+        "selection_actions": 0,
+        "proxy_actions_reduced_pct": 0,
+        "accepted_insertions": 0,
+        "visited_probes": 48,
+        "pause_ms": 800
+      },
+      {
+        "baseline_characters": 530,
+        "manually_typed_characters": 486,
+        "characters_saved": 44,
+        "characters_saved_pct": 8.3,
+        "selection_actions": 15,
+        "proxy_actions_reduced_pct": 5.5,
+        "accepted_insertions": 6,
+        "visited_probes": 47,
+        "pause_ms": 2000
+      },
+      {
+        "baseline_characters": 530,
+        "manually_typed_characters": 464,
+        "characters_saved": 66,
+        "characters_saved_pct": 12.5,
+        "selection_actions": 20,
+        "proxy_actions_reduced_pct": 8.7,
+        "accepted_insertions": 8,
+        "visited_probes": 46,
+        "pause_ms": 120000
+      }
+    ]
+  }
+}

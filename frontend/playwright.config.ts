@@ -27,5 +27,7 @@ export default defineConfig({
       url: `${apiURL}/api/health/ready`, env: environment, timeout: 60000, reuseExistingServer: false },
     { command: `npm run ${process.env.E2E_PRODUCTION === '1' ? 'preview' : 'dev'} -- --port ${new URL(baseURL).port || '5173'} --strictPort`,
       url: baseURL, env: { API_PROXY_TARGET: apiURL }, timeout: 30000, reuseExistingServer: false },
+    { command: 'node tests/e2e/model-server.mjs', env: environment,
+      url: `http://127.0.0.1:${process.env.E2E_MODEL_PORT ?? '8039'}/health`, timeout: 10000, reuseExistingServer: false },
   ],
 })

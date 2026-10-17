@@ -11,21 +11,16 @@ router = APIRouter(tags=["completion"])
 
 
 @router.post("/documents/{document_id}/completion/candidates")
-def candidates(document_id: str, body: CompletionContext, user=Depends(current_user), db=Depends(get_db, scope="function")):
-    return service.base_candidates(db, user, document_id, body)
-
-
-@router.post("/documents/{document_id}/completion/rank")
-async def rank(document_id: str, body: CompletionContext, request: Request,
+async def candidates(document_id: str, body: CompletionContext, request: Request,
                user=Depends(current_user), db=Depends(get_db, scope="function")):
     # Commit before releasing the request-scoped session and starting remote I/O.
     def prepare():
-        context, options = service.prepare_inference(db, user, document_id, body, "ranking")
+        context, options = service.prepare_inference(db, user, document_id, body, "candidates")
         db.commit()
         db.close()
         return context, options
     context, options = await run_in_threadpool(prepare)
-    return await service.infer(request, context, options, "ranking")
+    return await service.infer(request, context, options, "candidates")
 
 
 @router.post("/documents/{document_id}/completion/continuation")

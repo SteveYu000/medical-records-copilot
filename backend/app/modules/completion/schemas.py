@@ -6,6 +6,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.modules.clinical_facts.schemas import Section
 
 
+class SectionContext(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: Section
+    text: str = Field(max_length=4000)
+
+
 class CompletionContext(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_id: UUID
@@ -18,9 +24,10 @@ class CompletionContext(BaseModel):
     suffix: str = Field(default="", max_length=1000)
     cursor: int = Field(ge=0, le=1000000)
     snapshot_id: str | None = Field(default=None, max_length=36)
-    term_version: int = Field(ge=0)
+    document_sections: list[SectionContext] = Field(default_factory=list, max_length=6)
+    # Compatibility only; completion neither reads nor depends on the term list.
+    term_version: int | None = Field(default=None, ge=0, deprecated=True)
     remaining_budget_ms: int = Field(default=3000, ge=1, le=3000)
-    base_request_id: str | None = Field(default=None, max_length=36)
 
 
 class CancelInput(BaseModel):

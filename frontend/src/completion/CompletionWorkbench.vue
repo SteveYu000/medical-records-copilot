@@ -28,7 +28,6 @@ const documentType = ref('rounds')
 const documents = ref<{ id: string; document_type: string; revision: number }[]>([])
 const document = ref<ClinicalDocument | null>(null)
 const sectionId = ref<SectionId>('subjective')
-const termVersion = ref(0)
 const dirty = ref(false)
 const editor = shallowRef<Editor>()
 const ghost = ref<CompletionResult | null>(null)
@@ -112,7 +111,8 @@ function openDocument(value: ClinicalDocument) {
       const prefix = instance.state.doc.textBetween(0, from, '\n').slice(-8000)
       const suffix = instance.state.doc.textBetween(from, instance.state.doc.content.size, '\n').slice(0, 1000)
       return { document_revision: doc.revision, section_id: sectionId.value, prefix, suffix, cursor: from,
-        snapshot_id: doc.snapshot_id, term_version: termVersion.value }
+        snapshot_id: doc.snapshot_id,
+        document_sections: doc.sections.filter(s => s.id !== sectionId.value).map(s => ({ id: s.id, text: s.text.slice(0, 4000) })) }
     },
     candidates: (value, ranked) => {
       // Navigation freezes the visible order, even if the model finishes afterwards.
@@ -216,7 +216,8 @@ async function accept(result: CompletionResult, text: string, replaceChars: numb
     view.dispatch(closeHistory(view.state.tr))
     accepted.push({ id: result.request_id, candidateId, text })
     if (!candidateId && section.value) {
-      section.value.bindings.push({ request_id: result.request_id, text, fact_ids: result.fact_ids ?? [], requires_review: true })
+      section.value.bindings.push({ request_id: result.request_id, text, fact_ids: result.fact_ids ?? [],
+        source_ids: result.source_ids ?? [], requires_review: true })
     }
     await nextTick()
   } catch (caught) { error.value = (caught as Error).message; coordinator?.cancel() }
@@ -229,7 +230,6 @@ async function acceptGhost() {
   if (ghost.value?.text) await accept(ghost.value, ghost.value.text, 0)
 }
 async function refreshTerms() {
-  termVersion.value = (await api<{ version: number }>('/terminology')).version
 }
 async function bindLatest() {
   await loadFacts(); await refreshTerms()
@@ -241,7 +241,8 @@ async function saveDocument() {
   const saved = await api<ClinicalDocument>(`/documents/${document.value.id}`, json('PUT', {
     expected_revision: document.value.revision, snapshot_id: document.value.snapshot_id,
     sections: document.value.sections.map(s => ({ id: s.id, editor_json: s.editor_json,
-      bindings: s.bindings.map(b => ({ request_id: b.request_id, text: b.text, fact_ids: b.fact_ids, requires_review: true })) })),
+      bindings: s.bindings.map(b => ({ request_id: b.request_id, text: b.text, fact_ids: b.fact_ids,
+        source_ids: b.source_ids ?? [], requires_review: true })) })),
   }))
   document.value = saved; markDirty(false); hint.value = '病历草稿已保存，仍需医生核对。'; await listDocuments()
 }
@@ -252,7 +253,7 @@ onUnmounted(() => { coordinator?.dispose(); editor.value?.destroy(); emit('dirty
 <template>
   <fieldset>
     <legend>自动补全测试台</legend>
-    <p>{{ props.provider === 'template' ? '事实模板模式：用于测试，不调用文本大模型。' : '文本模型模式：输出需通过事实与词表校验。' }}</p>
+    <p>候选词和灰色续写由文本大模型生成，采纳后仍需医生核对。</p>
     <p>候选词最多等待 3 秒；续写可继续等待，开始输入即停止。测试编辑器只支持纯文本段落。</p>
     <p role="alert">{{ error }}</p>
     <details open>
@@ -290,7 +291,7 @@ onUnmounted(() => { coordinator?.dispose(); editor.value?.destroy(); emit('dirty
     </select></label>
     <template v-if="document">
       <p>草稿 v{{ document.revision }} / 绑定快照 {{ document.snapshot_id?.slice(0, 8) ?? '无' }} / {{ dirty ? '有未保存修改' : '已保存' }}</p>
-      <button :disabled="busy" @click="action(bindLatest)">绑定最新快照与词表</button>
+      <button :disabled="busy" @click="action(bindLatest)">绑定最新事实快照</button>
       <button :disabled="busy" @click="action(saveDocument)">保存病历草稿</button>
       <button :disabled="busy" @click="action(() => loadDocument(document!.id))">重新加载并丢弃草稿修改</button>
       <label>编辑章节 <select aria-label="编辑章节" :value="sectionId" @change="changeSection(($event.target as HTMLSelectElement).value as SectionId)">
@@ -306,7 +307,7 @@ onUnmounted(() => { coordinator?.dispose(); editor.value?.destroy(); emit('dirty
       <p role="status" aria-label="补全状态">{{ hint }}</p>
       <p v-if="ghost?.text">续写预览：{{ ghost.text }} <button :disabled="accepting" @mousedown.prevent @click="acceptGhost">接受续写</button></p>
       <p>↑↓ 选择候选，Enter 接受；候选框关闭时 Tab 接受灰色续写。Esc 关闭建议；Ctrl/Cmd+Z 撤销。</p>
-      <ul><li v-for="binding in section?.bindings" :key="binding.request_id">已接受文本“{{ binding.text }}” / 来源事实 {{ binding.fact_ids.join('、') }} / 需医生核对</li></ul>
+      <ul><li v-for="binding in section?.bindings" :key="binding.request_id">已接受模型续写“{{ binding.text }}” / 需医生核对</li></ul>
     </template>
   </fieldset>
 </template>

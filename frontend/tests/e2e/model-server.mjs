@@ -1,0 +1,31 @@
+// Responses protocol fixture for UI lifecycle tests only. Never measures model quality.
+import { createServer } from 'node:http'
+
+const port = Number(process.env.E2E_MODEL_PORT ?? '8039')
+createServer(async (request, response) => {
+  if (request.url === '/health') { response.end('ok'); return }
+  if (request.method !== 'POST' || request.url !== '/responses') {
+    response.writeHead(404); response.end(); return
+  }
+  const chunks = []
+  for await (const chunk of request) chunks.push(chunk)
+  const payload = JSON.parse(Buffer.concat(chunks).toString())
+  const context = JSON.parse(payload.input[0].content[0].text)
+  const source = context.sources.find(item => item.text.includes('神志清楚'))
+  let answer
+  if (context.mode === 'verify') {
+    answer = { supported: Boolean(source), evidence: source ? [{ source_id: source.id, quote: source.text }] : [] }
+  } else if (context.mode === 'candidates') {
+    const tail = context.prefix.endsWith('神智') ? '神智' : context.prefix === '神' ? '神' : null
+    answer = { candidates: tail ? ['神志清楚', '神志不清'].map(text => ({ text, replace_tail: tail, source_ids: [] })) : [] }
+  } else {
+    answer = { text: context.prefix === '查体：' && source ? '神志清楚。' : '', source_ids: [] }
+    if (answer.text) answer.source_ids.push(source.id)
+  }
+  const text = JSON.stringify(answer)
+  response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+  response.write(`data: ${JSON.stringify({ type: 'response.output_text.delta', delta: text })}\n\n`)
+  response.end(`data: ${JSON.stringify({ type: 'response.completed', response: { status: 'completed', output: [
+    { type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] },
+  ] } })}\n\n`)
+}).listen(port, '127.0.0.1')

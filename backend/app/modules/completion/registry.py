@@ -11,7 +11,7 @@ from app.modules.completion.models import CompletionRun, CompletionSession, Infe
 from app.modules.documents.models import ClinicalDocument
 from app.modules.identity.models import User
 from app.modules.patients.service import require_encounter
-from app.modules.terminology.service import version as term_version
+from app.modules.text_model.adapters import PROMPT_VERSION
 
 
 def advance_session(db, document_id, actor_id, session_id, seq, local_version):
@@ -56,11 +56,24 @@ def valid(db, run, allow_ready=False):
         if isinstance(error, HTTPException):
             return False
         raise
+    snapshot_valid = doc.snapshot_id == run.context["snapshot_id"]
     latest = current_snapshot(db, doc.encounter_id)
+    snapshot_valid = snapshot_valid and run.context.get("evidence_snapshot_id") == (latest.id if latest else None)
+    if run.context.get("round_id"):
+        from app.modules.rounds.models import Round
+        round_item = db.get(Round, run.context["round_id"])
+        if not round_item or round_item.input_revision != run.context["round_input_revision"]:
+            return False
+    if run.context.get("transcript_revision_ids"):
+        from app.modules.review.models import ReviewHead
+        for revision_id in run.context["transcript_revision_ids"]:
+            if not db.scalar(select(ReviewHead.id).where(ReviewHead.current_revision_id == revision_id)):
+                return False
     return (head.input_seq == run.input_seq and head.local_version == run.context["local_version"]
         and doc.revision == run.context["document_revision"]
-        and doc.snapshot_id == run.context["snapshot_id"] == (latest.id if latest else None)
-        and term_version(db) == run.context["term_version"])
+        and snapshot_valid
+        and run.context.get("generation_version") == 2
+        and run.context.get("prompt_version") == PROMPT_VERSION)
 
 
 def is_active(request_id):

@@ -27,7 +27,7 @@ export class CompletionCoordinator {
   matches(result: Context): boolean {
     const current = this.context()
     const keys = ['editor_session_id', 'input_seq', 'local_version', 'document_revision', 'section_id',
-      'cursor', 'snapshot_id', 'term_version'] as const
+      'cursor', 'snapshot_id', 'prefix', 'suffix'] as const
     return !this.disposed && !this.composing && current !== null && keys.every(key => current[key] === result[key])
   }
 
@@ -67,18 +67,10 @@ export class CompletionCoordinator {
     const body = this.body(context, remaining())
     const controller = this.controller(body)
     try {
-      const base = await completionRequest(this.documentId, 'candidates', body, controller.signal)
-      if (!this.matches(base) || controller.signal.aborted || remaining() <= 0) return
-      this.lastResult = true; this.callbacks.candidates(base, false)
-      if (!base.candidates?.length || remaining() <= 0) return
-      const rank = { ...this.body(context, remaining()), base_request_id: body.request_id }
-      const rankedController = this.controller(rank)
-      try {
-        const result = await completionRequest(this.documentId, 'rank', rank, rankedController.signal)
-        if (this.matches(result) && !rankedController.signal.aborted && remaining() > 0 && result.status !== 'cancelled') {
-          this.callbacks.candidates(result, true)
-        }
-      } finally { this.controllers.delete(rank.request_id) }
+      const result = await completionRequest(this.documentId, 'candidates', body, controller.signal)
+      if (!this.matches(result) || controller.signal.aborted || remaining() <= 0 || result.status === 'cancelled') return
+      this.lastResult = true; this.callbacks.candidates(result, false)
+      if (result.status === 'unavailable') this.callbacks.status('候选模型不可用，请检查后端文本模型配置')
     } catch (error) {
       if (this.matches(context) && !controller.signal.aborted && (error as Error).name !== 'TimeoutError') this.callbacks.error(error as Error)
     } finally { this.controllers.delete(body.request_id) }
@@ -98,7 +90,7 @@ export class CompletionCoordinator {
       this.callbacks.ghost(result.text ? result : null)
       this.callbacks.status(result.text ? 'Tab 接受续写；Esc 关闭。接受后仍需医生核对。'
         : ({ busy: '续写服务繁忙，请继续编辑', timeout: '续写服务等待超时，请继续编辑',
-          unavailable: '模型不可用或输出未通过事实校验', empty: '当前没有适合的已确认事实' }[result.status] ?? '没有续写建议'))
+          unavailable: '文本模型不可用或输出格式无效，请检查后端配置', empty: '模型暂未给出合适的续写' }[result.status] ?? '没有续写建议'))
     } catch (error) {
       if (this.matches(context) && !controller.signal.aborted) this.callbacks.error(error as Error)
     } finally { this.controllers.delete(body.request_id) }

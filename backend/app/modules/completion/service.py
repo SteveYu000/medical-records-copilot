@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import re
 import time
 
 import anyio
@@ -12,74 +13,113 @@ from app.core.db import insert_if_missing, new_id
 from app.core.errors import fail
 from app.modules.audit.service import audit
 from app.modules.completion import registry
-from app.modules.completion.context import build_context, continuation_options
+from app.modules.completion.context import build_context
 from app.modules.completion.models import CompletionFeedback, CompletionRun
 from app.modules.documents.service import require_document
-from app.modules.terminology.service import candidates
-from app.modules.text_model.adapters import text_provider
+from app.modules.text_model.adapters import PROMPT_VERSION, text_provider, valid_quotes
 
 
 def envelope(context, **payload):
     return {"request_id": context["request_id"], "editor_session_id": context["editor_session_id"],
         "input_seq": context["input_seq"], "local_version": context["local_version"],
         "document_revision": context["document_revision"], "section_id": context["section_id"],
-        "cursor": context["cursor"], "snapshot_id": context["snapshot_id"], "term_version": context["term_version"], **payload}
-
-
-def base_candidates(db, user, document_id, body):
-    context, _ = build_context(db, user, document_id, body)
-    run = registry.begin(db, user, document_id, "candidates", context)
-    result = {"candidates": candidates(db, user, context["document_type"], context["section_id"], context["prefix"]),
-              "provider": "audited-terms", "status": "ready"}
-    run.status, run.result, run.finished_at = "ready", result, time.time()
-    return envelope(context, **result)
+        "cursor": context["cursor"], "snapshot_id": context["snapshot_id"],
+        "prefix": context["prefix"], "suffix": context["suffix"],
+        "prompt_version": context.get("prompt_version", PROMPT_VERSION),
+        "model": context.get("model", ""), **payload}
 
 
 def prepare_inference(db, user, document_id, body, mode):
-    context, facts = build_context(db, user, document_id, body)
-    if mode == "ranking":
-        base = db.get(CompletionRun, body.base_request_id) if body.base_request_id else None
-        keys = ["editor_session_id", "input_seq", "local_version", "document_revision", "section_id", "cursor",
-                "snapshot_id", "term_version", "prefix", "suffix"]
-        if (not base or base.document_id != document_id or base.actor_id != user.id or base.mode != "candidates"
-            or base.status != "ready" or any(base.context[k] != context[k] for k in keys)):
-            fail(409, "候选词请求已失效，请重新查询")
-        options = (base.result or {}).get("candidates", [])
-    else:
-        options = continuation_options(context, facts)
+    started = time.monotonic()
+    context, evidence = build_context(db, user, document_id, body)
+    context["_started_at"] = started
+    context["prompt_version"] = PROMPT_VERSION
+    context["model"] = get_settings().text_model_name
     registry.begin(db, user, document_id, mode, context)
     audit(db, user.id, "completion_request", "completion", context["request_id"], mode=mode,
           document_id=document_id, snapshot_id=context["snapshot_id"])
     # Function-scoped dependencies close before inference/streaming. No long-lived DB transaction.
-    return context, options
+    return context, evidence
 
 
-def validated_result(mode, raw, options):
-    if mode == "ranking":
-        ids = raw.get("candidate_ids")
-        allowed = {option["id"]: option for option in options}
-        if not isinstance(ids, list) or any(not isinstance(i, str) or i not in allowed for i in ids) or len(set(ids)) != len(ids):
-            raise ValueError("model returned unapproved candidates")
-        ordered = [allowed[i] for i in ids] + [o for o in options if o["id"] not in ids]
-        return {"candidates": ordered}
-    if raw == {"text": "", "fact_ids": []}:
-        return {"text": "", "fact_ids": [], "requires_review": True}
-    for option in options:
-        if raw.get("text") == option["text"] and raw.get("fact_ids") == option["fact_ids"]:
-            return dict(option)
-    raise ValueError("model continuation is not supported by the confirmed facts")
+def validated_result(mode, raw, evidence, context):
+    """Validate edits/provenance, without enumerating possible medical expressions."""
+    if not isinstance(raw, dict):
+        raise ValueError("invalid completion object")
+    sources = {item["id"]: item for item in evidence}
+    number_pattern = r"(?<![0-9.])[-+]?\d+(?:\.\d+)?(?:%|％)?"
+    known_numbers = set(re.findall(number_pattern, context["prefix"] + " " + context["suffix"] + " "
+                                  + " ".join(item["text"] for item in evidence) + " "
+                                  + " ".join(item["text"] for item in context.get("other_sections", []))))
+
+    def checked(item, maximum):
+        if not isinstance(item, dict) or set(item) != ({"text", "replace_tail", "source_ids"} if mode == "candidates" else {"text", "source_ids", "evidence_quotes"}):
+            raise ValueError("invalid completion fields")
+        text, ids = item["text"], item["source_ids"]
+        if (not isinstance(text, str) or len(text) > maximum or "\n" in text or "\r" in text
+            or any(ord(char) < 32 for char in text)):
+            raise ValueError("invalid insertion text")
+        if (not isinstance(ids, list) or len(ids) > 4 or any(not isinstance(i, str) or i not in sources for i in ids)
+            or len(set(ids)) != len(ids)):
+            raise ValueError("invalid source reference")
+        return text, ids
+
+    if mode == "candidates":
+        items = raw.get("candidates")
+        if set(raw) != {"candidates"} or not isinstance(items, list) or len(items) > 3:
+            raise ValueError("invalid candidates")
+        candidates, seen = [], set()
+        for item in items:
+            text, ids = checked(item, 64)
+            tail = item["replace_tail"]
+            if (not isinstance(tail, str) or len(tail) > 16 or not context["prefix"].endswith(tail)
+                or re.search(r"[。！？；，：\n]", tail)):
+                raise ValueError("replacement is outside the editable tail")
+            if not text.strip() or text == tail or (tail, text) in seen:
+                continue
+            # Structural edit guards, not a medical word list. Never remove numeric input,
+            # turn a candidate into another sentence, or silently discard the existing word.
+            if re.search(r"[0-9]", tail) or re.search(r"[，。；！？：,;!?\n]", text):
+                continue
+            if set(re.findall(number_pattern, text)) - known_numbers:
+                continue
+            if tail and not text.startswith(tail) and (len(tail) < 2 or len(text) < len(tail)
+                    or text[0] != tail[0] or sum(a != b for a, b in zip(tail, text, strict=False)) > 1):
+                continue
+            seen.add((tail, text))
+            candidates.append({"id": new_id(), "text": text,
+                "replace_chars": len(tail.encode("utf-16-le")) // 2,
+                "replace_tail": tail, "mutual_group": None, "fact_ids": [], "source_ids": ids,
+                "requires_review": True})
+        return {"candidates": candidates}
+    if set(raw) != {"text", "source_ids", "evidence_quotes"}:
+        raise ValueError("invalid continuation fields")
+    text, ids = checked(raw, 120)
+    quotes = raw["evidence_quotes"]
+    if text and (not valid_quotes(quotes, {key: value["text"] for key, value in sources.items()})
+                 or set(ids) != {item["source_id"] for item in quotes}):
+        text, ids, quotes = "", [], []
+    if set(re.findall(number_pattern, text)) - known_numbers or (len(context["prefix"]) >= 3 and text.startswith(context["prefix"])):
+        text, ids = "", []
+    if text and context["suffix"].startswith(text):
+        text, ids = "", []  # A proposed insertion must not duplicate the right context.
+    # Reference IDs denote model-provided context, not proof of clinical correctness.
+    # No new fact records or confirmed claims are created by displaying/accepting text.
+    return {"text": text, "fact_ids": [], "source_ids": ids if text else [],
+            "evidence_quotes": quotes if text else [], "requires_review": True,
+            "source_snapshot_id": context.get("evidence_snapshot_id")}
 
 
-async def infer(request, context, options, mode):
+async def infer(request, context, evidence, mode):
     request_id = context["request_id"]
-    fallback = {"candidates": options} if mode == "ranking" else {"text": "", "fact_ids": [], "requires_review": True}
-    if not options:
+    fallback = {"candidates": []} if mode == "candidates" else {"text": "", "fact_ids": [], "source_ids": [], "requires_review": True}
+    if not context["prefix"].strip():
         result = {**fallback, "status": "empty", "provider": text_provider().name}
         await asyncio.to_thread(registry.finish, request_id, "ready", result)
         return envelope(context, **result)
     config = get_settings()
-    timeout = min(context["remaining_budget_ms"], config.completion_candidate_timeout_ms) / 1000 if mode == "ranking" else config.text_model_timeout_seconds
-    deadline = time.monotonic() + timeout
+    timeout = min(context["remaining_budget_ms"], config.completion_candidate_timeout_ms) / 1000 if mode == "candidates" else config.text_model_timeout_seconds
+    deadline = context.get("_started_at", time.monotonic()) + timeout
     slot = None
     task = None
     provider = text_provider()
@@ -89,7 +129,7 @@ async def infer(request, context, options, mode):
         if slot is None:
             status = "busy"
         else:
-            task = asyncio.create_task(provider.generate(mode, context, options))
+            task = asyncio.create_task(provider.generate(mode, context, evidence))
             while True:
                 if time.monotonic() >= deadline:
                     status = "timeout"
@@ -102,8 +142,11 @@ async def infer(request, context, options, mode):
                     break
                 done, _ = await asyncio.wait({task}, timeout=min(0.15, max(0, deadline - time.monotonic())))
                 if done:
-                    answer = validated_result(mode, task.result(), options)
-                    status = "ready"
+                    if time.monotonic() >= deadline:
+                        status = "timeout"
+                        break
+                    answer = validated_result(mode, task.result(), evidence, context)
+                    status = "ready" if answer.get("candidates") or answer.get("text") else "empty"
                     break
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         # Errors deliberately omit patient text, model response, endpoint keys and URLs.
@@ -126,7 +169,12 @@ async def infer(request, context, options, mode):
                 await asyncio.to_thread(registry.finish, request_id, "cancelled")
     if status == "cancelled":
         return envelope(context, **fallback, status=status, provider=provider.name)
-    result = {**answer, "status": status, "provider": provider.name}
+    if mode == "candidates" and status in {"ready", "empty"} and time.monotonic() >= deadline:
+        status = "timeout"
+    if status not in {"ready", "empty"}:
+        answer = fallback
+    result = {**answer, "status": status, "provider": provider.name,
+              "elapsed_ms": round((time.monotonic() - context.get("_started_at", deadline - timeout)) * 1000)}
     accepted = await asyncio.to_thread(registry.finish, request_id, "ready", result)
     return envelope(context, **result) if accepted else envelope(context, **fallback, status="cancelled", provider=provider.name)
 
@@ -179,7 +227,7 @@ def feedback(db, user, document_id, request_id, body):
             if body.candidate_id or not (run.result or {}).get("text"):
                 fail(422, "没有可接受的续写")
         elif body.candidate_id not in {c["id"] for c in (run.result or {}).get("candidates", [])}:
-            fail(422, "候选词不在已审核结果中")
+            fail(422, "候选词不在本次模型返回结果中")
     if body.action in {"undone", "modified"} and not db.scalar(select(CompletionFeedback.id).where(
         CompletionFeedback.request_id == run.id, CompletionFeedback.action == "accepted",
         CompletionFeedback.candidate_id == body.candidate_id)):

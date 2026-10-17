@@ -1,76 +1,85 @@
-import re
+from sqlalchemy import select
 
 from app.core.errors import fail
 from app.modules.clinical_facts.service import current_snapshot
 from app.modules.documents.service import require_document
-from app.modules.terminology.service import version as term_version
+from app.modules.patients.service import require_encounter
+
+
+def evidence_context(db, document, snapshot):
+    """Sources from this encounter/round, never a closed list of allowed text."""
+    evidence = []
+    for fact in (snapshot.facts if snapshot else [])[:40]:
+        evidence.append({
+            "id": fact["id"], "kind": "confirmed_fact", "text": fact["statement"][:500],
+            **{key: fact[key] for key in ("section", "subject", "temporal", "certainty", "polarity", "event_state")},
+            "snapshot_id": snapshot.id,
+        })
+    round_version, transcript_ids = None, []
+    if document.round_id:
+        from app.modules.recordings.models import Recording
+        from app.modules.review.models import Confirmation, ReviewHead, Revision
+        from app.modules.rounds.models import Round
+        from app.modules.transcription.models import Transcript
+
+        round_item = db.get(Round, document.round_id)
+        if round_item and round_item.encounter_id == document.encounter_id:
+            round_version = round_item.input_revision
+            if round_item.input_text.strip():
+                evidence.append({"id": f"round:{round_item.id}:{round_version}", "kind": "round_input",
+                    "text": round_item.input_text[:3000], "reviewed": False,
+                    "occurred_at": round_item.occurred_at or round_item.created_at})
+            rows = db.execute(select(Revision, Recording.id)
+                .join(Transcript, Transcript.id == Revision.transcript_id)
+                .join(Recording, Recording.id == Transcript.recording_id)
+                .join(ReviewHead, ReviewHead.current_revision_id == Revision.id)
+                .join(Confirmation, Confirmation.revision_id == Revision.id)
+                .where(Recording.round_id == round_item.id, Recording.encounter_id == document.encounter_id)
+                .order_by(Transcript.version.desc(), Revision.created_at.desc()).limit(8))
+            seen = set()
+            for revision, recording_id in rows:
+                if recording_id in seen:
+                    continue
+                seen.add(recording_id)
+                transcript_ids.append(revision.id)
+                evidence.append({"id": f"transcript:{revision.id}", "kind": "confirmed_transcript",
+                                 "text": revision.text[:3000]})
+                if len(seen) == 2:
+                    break
+    return evidence, round_version, transcript_ids
 
 
 def build_context(db, user, document_id, body):
     document = require_document(db, user, document_id)
     if document.revision != body.document_revision:
         fail(409, "病历版本已改变，请刷新后重试")
-    if body.section_id not in {s["id"] for s in document.sections}:
+    sections = {section["id"]: section for section in document.sections}
+    if body.section_id not in sections:
         fail(422, "章节不属于当前文书")
-    latest = current_snapshot(db, document.encounter_id)
-    latest_id = latest.id if latest else None
-    if body.snapshot_id != document.snapshot_id or body.snapshot_id != latest_id:
-        fail(409, "事实快照已改变，请绑定最新快照并保存病历")
-    if body.term_version != term_version(db):
-        fail(409, "词表版本已改变，请刷新词表")
-    context = body.model_dump(mode="json")
-    context.update(encounter_id=document.encounter_id, document_type=document.document_type)
-    return context, latest.facts if latest else []
-
-
-def continuation_options(context, facts):
-    """Evidence-preserving short clauses. A model can select, but cannot invent a finding."""
-    prefix, suffix, section = context["prefix"], context["suffix"], context["section_id"]
-    if suffix.strip():
-        return []  # First version only continues at the end of a paragraph/section.
-    clause = re.split(r"[。！？；\n]", prefix)[-1].strip()
-    if re.search(r"暂未检查|未查|家属|其父|其母|昨日", clause):
-        return []
-    options = []
-    neutral = {
-        "subjective": {"患者诉", "患者今日诉", "今日诉", "主诉："},
-        "objective": {"查体：", "查体示", "查体", "患者"},
-        "assessment": {"评估：", "诊断："},
-        "plan": {"计划："}, "history": {"既往史："}, "course": {"病程："},
-    }
-    for fact in facts:
-        if fact["section"] != section or fact["subject"] != "patient" or fact["certainty"] != "certain":
-            continue
-        if fact["event_state"] in {"cancelled", "ordered"}:
-            continue
-        if section == "history":
-            if fact["temporal"] != "history":
-                continue
-        elif section == "plan":
-            if fact["event_state"] != "planned" or fact["temporal"] != "future":
-                continue
-        elif fact["temporal"] != "current" or fact["event_state"] == "planned":
-            continue
-        statement = fact["statement"].strip()
-        if not statement or statement in prefix or len(statement) > 300:
-            continue
-        canonical = statement if statement[-1:] in "。！？；" else statement + "。"
-        if not clause:
-            text = canonical
-        elif canonical.startswith(clause):
-            text = canonical[len(clause):]
-        elif clause in neutral.get(section, set()):
-            text = canonical
-        else:
-            continue
-        if text:
-            options.append({"text": text, "fact_ids": [fact["id"]], "requires_review": True,
-                            "source_snapshot_id": context["snapshot_id"]})
-    # Conflicting confirmed findings for the same concept need a doctor decision first.
-    concepts = {}
-    for fact in facts:
-        if fact["section"] == section and fact["subject"] == "patient" and fact["temporal"] == "current":
-            concepts.setdefault(fact["concept"], set()).add((fact["polarity"], fact["statement"]))
-    conflicting = {f["id"] for f in facts if len(concepts.get(f["concept"], set())) > 1}
-    return [o for o in options if not set(o["fact_ids"]) & conflicting][:20]
+    if body.snapshot_id != document.snapshot_id:
+        fail(409, "病历事实绑定已改变，请刷新后重试")
+    supplied = {section.id: section.text for section in body.document_sections}
+    if len(supplied) != len(body.document_sections) or set(supplied) - sections.keys():
+        fail(422, "上下文章节不属于当前文书或含重复项")
+    encounter = require_encounter(db, user, document.encounter_id)
+    snapshot = current_snapshot(db, document.encounter_id)
+    evidence, round_version, transcript_ids = evidence_context(db, document, snapshot)
+    context = body.model_dump(mode="json", exclude={"term_version"})
+    context.update(
+        encounter_id=document.encounter_id, document_type=document.document_type,
+        department=encounter.department, section_title=sections[body.section_id]["title"],
+        # The active section is represented only by its current prefix/suffix.
+        # Do not leak its saved full text after the doctor has deleted a passage.
+        other_sections=[{"id": key, "title": section["title"], "text": supplied.get(key, section["text"])[:4000]}
+                        for key, section in sections.items() if key != body.section_id],
+        evidence_snapshot_id=snapshot.id if snapshot else None,
+        round_id=document.round_id, round_input_revision=round_version,
+        transcript_revision_ids=transcript_ids, generation_version=2,
+    )
+    # Unsaved text in other sections is usable context, with its own explicit origin.
+    # It remains doctor-authored text, not a confirmed clinical fact.
+    evidence.extend({"id": f"section:{section['id']}", "kind": "editor_section", "reviewed": False,
+                     "text": section["text"], "section": section["id"]}
+                    for section in context["other_sections"] if section["text"].strip())
+    return context, evidence
 

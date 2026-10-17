@@ -8,7 +8,7 @@ async function checked(response: Response) {
   throw new ApiError(response.status, typeof detail === 'string' ? detail : detail.message ?? '补全请求失败', detail)
 }
 
-export async function completionRequest(documentId: string, mode: 'candidates' | 'rank',
+export async function completionRequest(documentId: string, mode: 'candidates',
   body: RequestContext, signal: AbortSignal): Promise<CompletionResult> {
   // Caller signal and the input's remaining budget are preserved, unlike general API calls.
   const timeout = AbortSignal.timeout(body.remaining_budget_ms)

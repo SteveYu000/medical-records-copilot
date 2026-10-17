@@ -52,7 +52,7 @@ def postgres(tmp_path, monkeypatch):
     app.cli.seed_demo()
     with factory() as db:
         user = db.scalar(select(User).where(User.username == "doctor"))
-        encounter = db.scalar(select(Encounter).where(Encounter.department == "内科"))
+        encounter = db.scalar(select(Encounter).where(Encounter.department == "神经外科"))
     with factory.begin() as db:
         item_round = create_round(db, user, encounter.id, "pg-round")
         round_id = item_round.id

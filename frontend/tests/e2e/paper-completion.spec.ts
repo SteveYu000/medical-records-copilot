@@ -1,6 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import { expect, test } from '@playwright/test'
 
-test('paper sections use backend candidates, fact-bound continuation and cancel stale previews', async ({ page }, info) => {
+test('paper sections use model candidates, referenced continuation and cancel stale previews', async ({ page }, info) => {
   const errors: string[] = []
   const requestedSections: string[] = []
   page.on('pageerror', error => errors.push(error.message))
@@ -92,11 +93,87 @@ test('paper sections use backend candidates, fact-bound continuation and cancel 
   const section = saved.sections.find((part: { id: string }) => part.id === 'objective')
   expect(section.text).toBe('查体：神志清楚。')
   expect(section.bindings).toHaveLength(1)
-  expect(section.bindings[0].fact_ids).toHaveLength(1)
+  expect(section.bindings[0].fact_ids).toEqual([])
+  expect(section.bindings[0].source_ids).toHaveLength(1)
   await expect(page.getByRole('textbox', { name: '本次病历草稿', exact: true })).toHaveAttribute('contenteditable', 'true')
   await page.reload()
   await expect(objective).toHaveText('查体：神志清楚。')
   await expect(paper.locator('.inline-notice')).toContainText('神志清楚。')
   await page.screenshot({ path: '../work/paper-completion-' + info.project.name + '.png', fullPage: true })
   expect(errors).toEqual([])
+})
+
+
+test('Chinese composition uses current evidence without requiring a document snapshot rebind', async ({ page, browserName }, info) => {
+  await page.goto('/')
+  await page.getByLabel('密码', { exact: true }).fill('demo-change-me')
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page.getByRole('button', { name: '选择 测试患者3', exact: true })).toBeEnabled({ timeout: 30000 })
+  const encounters = (await (await page.request.get('/api/encounters')).json()).items
+  const encounter = encounters.find((item: { name: string }) => item.name === '测试患者3')
+  const factsBefore = await (await page.request.get('/api/encounters/' + encounter.id + '/facts')).json()
+  const roundResponse = await page.request.post('/api/rounds', { data: { encounter_id: encounter.id, client_key: randomUUID() } })
+  expect(roundResponse.status()).toBe(201)
+  const round = await roundResponse.json()
+  const documentResponse = await page.request.post('/api/encounters/' + encounter.id + '/documents', {
+    data: { document_type: 'rounds', round_id: round.id, client_key: randomUUID() },
+  })
+  expect(documentResponse.status()).toBe(201)
+  const document = await documentResponse.json()
+  const factResponse = await page.request.post('/api/encounters/' + encounter.id + '/facts', {
+    data: { statement: '本次神志清楚。', section: 'objective', concept: '意识状态' },
+  })
+  expect(factResponse.status()).toBe(201)
+  const fact = await factResponse.json()
+  expect((await page.request.post('/api/facts/' + fact.id + '/decision', { data: { status: 'confirmed' } })).ok()).toBe(true)
+  const snapshot = await page.request.post('/api/fact-snapshots', { data: {
+    encounter_id: encounter.id, expected_version: factsBefore.snapshot?.version ?? 0, fact_ids: [fact.id],
+  } })
+  expect(snapshot.status()).toBe(201)
+  const latest = await snapshot.json()
+  expect(document.snapshot_id).not.toBe(latest.id)
+
+  const candidateResponses: number[] = []
+  page.on('response', response => {
+    if (response.url().includes('/documents/' + document.id + '/completion/candidates')) candidateResponses.push(response.status())
+  })
+  await page.getByRole('button', { name: '选择 测试患者3', exact: true }).click()
+  const paper = page.locator('.paper-editor')
+  const objective = paper.locator('#paper-edit-objective')
+  await expect(objective).toHaveAttribute('contenteditable', 'true')
+  await expect(page.locator('.round-picker select')).toHaveValue(round.id)
+  await objective.fill('体温38.5℃，')
+  await objective.click(); await objective.press('End')
+  if (browserName === 'chromium') {
+    // Commit through Chromium's real composition path, rather than fill() alone.
+    const input = await page.context().newCDPSession(page)
+    await input.send('Input.imeSetComposition', { text: '神智', selectionStart: 2, selectionEnd: 2 })
+    await input.send('Input.insertText', { text: '神智' })
+    await input.detach()
+  } else {
+    await objective.dispatchEvent('compositionstart', { data: '' })
+    await page.keyboard.insertText('神智')
+    await objective.dispatchEvent('compositionend', { data: '神智' })
+  }
+  await expect(objective).toHaveText('体温38.5℃，神智')
+  const candidates = paper.getByRole('list', { name: '候选词' })
+  await expect(candidates.getByRole('button', { name: '神志清楚', exact: true })).toBeVisible({ timeout: 3000 })
+  await expect(candidates.getByRole('button', { name: '神志不清', exact: true })).toBeVisible()
+  await expect(candidates.getByRole('button')).toHaveCount(2)
+  await expect(candidates.locator('.selected')).toHaveCount(0)
+  const field = objective.locator('xpath=ancestor::div[contains(@class,"document-editor")][1]')
+  await expect(field.getByRole('alert', { name: '补全错误' })).toHaveCount(0)
+  await expect(paper.locator('.completion-ghost')).toHaveCount(0)
+  await page.screenshot({ path: '../work/paper-screenshot-candidates-' + info.project.name + '.png', fullPage: true })
+  await candidates.getByRole('button', { name: '神志清楚', exact: true }).click()
+  await expect(candidates).toHaveCount(0)
+  await expect(objective).toHaveText('体温38.5℃，神志清楚')
+  await paper.getByRole('button', { name: '保存本次病历', exact: true }).click()
+  await expect(paper.locator('.paper-edit-bar')).toContainText('已与服务器一致')
+  const saved = await (await page.request.get('/api/documents/' + document.id)).json()
+  expect(saved.sections.find((part: { id: string }) => part.id === 'objective').text).toBe('体温38.5℃，神志清楚')
+  expect(saved.snapshot_id).toBe(document.snapshot_id)
+  expect(candidateResponses.length).toBeGreaterThan(0)
+  expect(candidateResponses.every(status => status === 200)).toBe(true)
+  await page.screenshot({ path: '../work/paper-screenshot-prefix-' + info.project.name + '.png', fullPage: true })
 })

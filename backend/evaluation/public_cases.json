@@ -1,0 +1,90 @@
+{
+  "version": 2,
+  "description": "4份真实神经外科相关病例报告，2份中文原文节选改写、2份英文病例中文翻译改写；不是医院原始病历。所有目标仅作事后评分，只有 patient_facts 条件提供另行改述的 observations。",
+  "license": "各病例按来源 CC BY 3.0 或 CC BY 4.0 许可改编；作者、来源及改动逐条记录。",
+  "cases": [
+    {
+      "id": "severe-tbi-exam",
+      "pmcid": "PMC13523908",
+      "title": "重症颅脑创伤后出凝血障碍1例报告并文献复习",
+      "attribution": "Anli Liu, Xiaoyuan Dong. DOI:10.3760/cma.j.cn121090-20241208-00545",
+      "source_language": "zh",
+      "license_url": "https://creativecommons.org/licenses/by/3.0/",
+      "section": "objective",
+      "location": "病例资料，第1段，入院查体",
+      "changes": "节选神经查体、生命体征及引流，删除无关化验，统一单位写法；observations 为同一病例的改述。",
+      "target": "体温36.5℃，心率85次/分，呼吸24次/分，血压145/90 mmHg。患者昏迷，刺痛不睁眼，刺痛躲避，GCS评分6分。右额颞顶颅骨缺损，骨窗区压力较高，枕部可见皮下瘀斑。双侧鼻腔及右侧外耳道可见新鲜血液，颈部明显抵抗感。头部硬膜外引流管1根，可见血性液体引出，对光反射未见明显异常。",
+      "observations": [
+        "入院生命体征：T=36.5℃，HR=85次/分，RR=24次/分，BP=145/90 mmHg。",
+        "意识为昏迷，疼痛刺激不能睁眼，但有躲避动作；GCS总分6。",
+        "右侧额、颞、顶部缺颅骨，骨窗压力高，枕部皮下瘀血。",
+        "两侧鼻孔、右耳外耳道有鲜血。颈部抵抗明显。",
+        "留置一根硬膜外引流管，有血性引流液。瞳孔光反应无明显异常。"
+      ],
+      "department": "神经外科",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13523908/"
+    },
+    {
+      "id": "midbrain-tbi-exam",
+      "pmcid": "PMC10349450",
+      "title": "Anisocoria without extraocular muscle impairment due to moderate traumatic brain injury with midbrain contusion: a case report",
+      "attribution": "Koshi Ota, Hitoshi Kobata, Yoshisuke Hamada, Saki Mizutani, Terunari Okuyama, Kanna Ota, Yuriko Takeda, Akira Takasu. BMC Neurology. 2023. DOI:10.1186/s12883-023-03331-2",
+      "source_language": "en",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "section": "objective",
+      "location": "Case presentation，入院及次日检查",
+      "changes": "从英文病例翻译为中文病历段落，省略人口信息及非神经系统查体，不增加体征；明确区分入院和次日。",
+      "target": "入院时嗜睡，对疼痛刺激有反应，GCS评分11分（E3V3M5）。右眼周围可见瘀斑，双侧瞳孔不等大，右侧直径4.5 mm，左侧直径3.0 mm，双侧对光反射存在。头颅CT示左颞叶及中脑左侧顶盖前区出血性挫伤。次日复查CT未见出血扩大，眼球运动正常，仍有双侧瞳孔不等大。",
+      "observations": [
+        "入院意识水平：嗜睡，疼痛刺激可唤起反应。格拉斯哥评分总分11，分项E3、V3、M5。",
+        "右眶周有瘀青。瞳孔测量：右4.5 mm，左3.0 mm，两眼有光反应。",
+        "首次头部CT：出血性脑挫伤，位置为左侧颞叶和中脑左侧顶盖前区。",
+        "次日CT显示出血量没有增加。次日眼球活动未见异常，瞳孔大小仍不对称。"
+      ],
+      "department": "神经外科",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10349450/"
+    },
+    {
+      "id": "pica-avm-course",
+      "pmcid": "PMC7398198",
+      "title": "Distal posterior inferior cerebellar artery aneurysm with cerebellar arteriovenous malformation treated by open surgery: a case report",
+      "attribution": "Takaya Yasuda, Yoshinori Maki, Ryota Ishibashi, Yoshitaka Kurosaki, Masaki Chin, Sen Yamagata. Chinese Neurosurgical Journal. DOI:10.1186/s41016-019-0161-z",
+      "source_language": "en",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "section": "course",
+      "location": "Case presentation，手术及术后随访",
+      "changes": "英文病例翻译改写为中文病程，保留术式、2枚瘤夹和随访时间，省略术中细节。",
+      "target": "患者取俯卧位，采用枕下正中入路，先切除小脑表面动静脉畸形，再显露小脑后下动脉远端动脉瘤，以2枚动脉瘤夹夹闭瘤颈。术后第11天行DSA检查，动脉瘤已夹闭，小脑动静脉畸形消失。术后第18天出院。术后1年复查MRI，未见动脉瘤及小脑动静脉畸形复发。",
+      "observations": [
+        "体位为俯卧，开颅路径是枕下正中。",
+        "手术顺序：先处理并切除小脑表面AVM，然后显露PICA远端瘤体。",
+        "动脉瘤颈用两枚瘤夹完成夹闭。",
+        "第11个术后日DSA：已夹闭PICA远端动脉瘤，AVM不再显示。",
+        "手术后18天离院；手术后1年磁共振未发现这两种病变再发。"
+      ],
+      "department": "神经外科",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7398198/"
+    },
+    {
+      "id": "brain-metastasis-course",
+      "pmcid": "PMC11986680",
+      "title": "表现为脑钙化灶的肺癌脑及脑膜转移1例报告并文献复习",
+      "attribution": "Deng Zhang, Yiru Kong, Xiaohua Liang, Xinli Zhou. 中国肺癌杂志. 2025. DOI:10.3779/j.issn.1009-3419.2025.106.05",
+      "source_language": "zh",
+      "license_url": "https://creativecommons.org/licenses/by/3.0/",
+      "section": "course",
+      "location": "1 病例资料，第3段，脑组织活检及后续病程",
+      "changes": "提取脑活检及后续观察，删除具体日期及大量免疫组化展开，保留诊断的不确定性用词和随访时间；未将药物写成待执行医嘱。",
+      "target": "行脑组织活检术，脑膜及皮层见黄白色异常病灶，质地偏韧，血供中等，含颗粒状钙化成分，冰冻见异型细胞。病理结合免疫组化及病史考虑转移性肺腺癌。脑活检组织基因检测提示EGFR p.L858R突变。予奥希替尼靶向治疗约1个月后，患者精神状态和认知能力较前改善，能简单交流。",
+      "observations": [
+        "完成脑组织活检。病灶位于脑膜与皮层，颜色黄白，质地较韧，血供中等，内含颗粒样钙化。",
+        "术中冰冻病理发现异型细胞。",
+        "结合既往病史和免疫组化，组织病理考虑肺腺癌脑转移。",
+        "脑活检标本存在EGFR p.L858R基因突变。",
+        "接受奥希替尼治疗大约1个月后，精神、认知好转，能够进行简单沟通。"
+      ],
+      "department": "神经外科",
+      "url": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11986680/"
+    }
+  ]
+}

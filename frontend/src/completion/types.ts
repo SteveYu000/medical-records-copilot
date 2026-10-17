@@ -7,7 +7,7 @@ export interface Fact {
 }
 export interface Snapshot { id: string; version: number; facts: Fact[] }
 export interface FactsView { items: Fact[]; version: number; snapshot: Snapshot | null }
-export interface Binding { request_id: string; text: string; fact_ids: string[]; requires_review: boolean }
+export interface Binding { request_id: string; text: string; fact_ids: string[]; source_ids?: string[]; requires_review: boolean }
 export interface DocSection {
   id: SectionId; title: string; editor_json: Record<string, unknown>; text: string; bindings: Binding[];
 }
@@ -24,12 +24,14 @@ export interface DocumentConfirmation {
 }
 export interface Context {
   editor_session_id: string; input_seq: number; local_version: number; document_revision: number;
-  section_id: SectionId; prefix: string; suffix: string; cursor: number; snapshot_id: string | null; term_version: number;
+  section_id: SectionId; prefix: string; suffix: string; cursor: number; snapshot_id: string | null;
+  document_sections?: { id: SectionId; text: string }[];
 }
-export interface RequestContext extends Context { request_id: string; remaining_budget_ms: number; base_request_id?: string }
-export interface Candidate { id: string; text: string; replace_chars: number; mutual_group: string | null; fact_ids: string[] }
+export interface RequestContext extends Context { request_id: string; remaining_budget_ms: number }
+export interface Candidate { id: string; text: string; replace_chars: number; replace_tail?: string; mutual_group: string | null; fact_ids: string[]; source_ids?: string[] }
 export interface CompletionResult extends Context {
   request_id: string; status: string; provider: string; candidates?: Candidate[]; text?: string; fact_ids?: string[];
-  requires_review?: boolean; event?: string;
+  requires_review?: boolean; source_ids?: string[]; event?: string;
+  evidence_quotes?: { source_id: string; quote: string }[];
 }
 

@@ -40,14 +40,16 @@ class Settings(BaseSettings):
     db_max_overflow: int = 5
     ffmpeg_bin: str = "ffmpeg"
     ffprobe_bin: str = "ffprobe"
-    text_model_provider: str = "template"  # template or an OpenAI-compatible HTTP server
-    text_model_protocol: str = "responses"  # responses (OpenAI Responses API) or chat (Chat Completions, e.g. DeepSeek)
+    text_model_provider: str = "disabled"  # http enables model-only completion; template is a disabled legacy alias
+    text_model_protocol: str = "responses"  # completion uses the OpenAI Responses API
     text_model_base_url: str = "http://127.0.0.1:8002/v1"
     text_model_name: str = ""
-    text_model_api_key: str = ""
+    text_model_api_key: str = Field(default="", repr=False)
     text_model_timeout_seconds: int = 120
     text_model_max_concurrency: int = 4
-    text_model_template_delay_ms: int = 0
+    text_model_reasoning_effort: str = "none"
+    text_model_output_format: str = "json_schema"
+    text_model_trust_env: bool = False
     completion_candidate_timeout_ms: int = 3000
     pdf_retrieval_url: str = ""
     cache_enabled: bool = True
@@ -97,14 +99,18 @@ class Settings(BaseSettings):
                 raise ValueError("ASR API requires a valid base URL without credentials, query or fragment")
             if not self.asr_model.strip():
                 raise ValueError("ASR API requires a model name")
-        if self.text_model_provider not in {"template", "http"}:
+        if self.text_model_provider not in {"disabled", "template", "http"}:
             raise ValueError("Invalid text_model_provider")
         if self.text_model_protocol not in {"responses", "chat"}:
             raise ValueError("Invalid text_model_protocol")
+        if self.text_model_output_format not in {"json_schema", "json_object"}:
+            raise ValueError("Invalid text_model_output_format")
+        if self.text_model_reasoning_effort not in {"", "none", "minimal", "low", "medium", "high"}:
+            raise ValueError("Invalid text_model_reasoning_effort")
         if not 4 <= self.text_model_timeout_seconds <= 600 or not 1 <= self.text_model_max_concurrency <= 64:
             raise ValueError("Invalid text model timeout or concurrency")
-        if not 0 <= self.text_model_template_delay_ms <= 60000 or not 1 <= self.completion_candidate_timeout_ms <= 3000:
-            raise ValueError("Invalid completion deadline or template delay")
+        if not 1 <= self.completion_candidate_timeout_ms <= 3000:
+            raise ValueError("Invalid completion deadline")
         if self.text_model_provider == "http" and (not self.text_model_name or not self.text_model_base_url.startswith(("http://", "https://"))):
             raise ValueError("HTTP text model requires a base URL and model name")
         if not 30 <= self.review_interval_seconds <= 86400:

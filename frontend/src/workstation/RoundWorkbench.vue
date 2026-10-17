@@ -31,7 +31,6 @@ const selectedFacts = ref<string[]>([])
 const document = ref<ClinicalDocument | null>(null)
 const documentSnapshot = ref<Snapshot | null>(null)
 const documents = ref<DocumentItem[]>([])
-const termVersion = ref(0)
 const busy = ref(false)
 watch(busy, value => emit('busy', value), { flush: 'sync' })
 onUnmounted(() => emit('busy', false))
@@ -130,7 +129,7 @@ async function saveDocument() {
   const saved = await api<ClinicalDocument>('/documents/' + doc.id, json('PUT', {
     expected_revision: doc.revision, snapshot_id: doc.snapshot_id, pending_note: doc.pending_note ?? '',
     sections: doc.sections.map(s => ({ id: s.id, editor_json: s.editor_json,
-      bindings: s.bindings.map(b => ({ request_id: b.request_id, text: b.text, fact_ids: b.fact_ids, requires_review: true })) })),
+      bindings: s.bindings.map(b => ({ request_id: b.request_id, text: b.text, fact_ids: b.fact_ids, source_ids: b.source_ids ?? [], requires_review: true })) })),
   }))
   document.value = saved; docDirty.value = false; reportDirty()
   emit('saved', saved)
@@ -318,7 +317,7 @@ async function continueDocument() {
   await openDocument(libraryDocument.value); switchStage('draft')
 }
 onMounted(() => void action(async () => {
-  await Promise.all([loadFacts(), loadDocuments(), api<{ version: number }>('/terminology').then(v => { termVersion.value = v.version })])
+  await Promise.all([loadFacts(), loadDocuments()])
   const item = documents.value.find(d => d.round_id === currentRound.value?.id)
   if (item) await openDocument(await api<ClinicalDocument>('/documents/' + item.id))
   const previous = sessionStorage.getItem('neuronote-stage-' + currentRound.value?.id)
@@ -440,12 +439,12 @@ defineExpose({ save: saveAll, openVersions, syncDocument,
       <div class="stage-grid editor-grid"><div>
         <div class="section-heading"><h2>{{ typeNames[document?.document_type ?? 'rounds'] }}</h2><span class="badge" :class="confirmation ? 'badge-mint' : 'badge-amber'">{{ confirmation ? '此版本已确认' : '待医生确认' }}</span></div>
         <label class="field-label">本次病历草稿<button class="text-button" :disabled="blocked" @click="editor?.undo()">撤销本次编辑</button></label>
-        <DocumentEditor v-if="document" :key="document.id + '/' + documentEpoch" ref="editor" :document="document" :term-version="termVersion"
+        <DocumentEditor v-if="document" :key="document.id + '/' + documentEpoch" ref="editor" :document="document"
           :active="active !== false && stage === 'draft' && !blocked" :readonly="blocked || !canWrite"
           @dirty="markDocumentDirty" @error="message = $event" />
         <div class="draft-toolbar"><span class="muted">草稿 v{{ document?.revision ?? 0 }} · {{ docDirty ? '未保存' : '已保存' }}</span>
           <button class="text-button" :disabled="blocked || !docDirty" @click="action(saveDocument)">保存病历草稿</button></div>
-        <p class="input-footnote">{{ config?.text_model_provider === 'template' ? '事实模板模式' : '文本模型模式' }} · 候选词最多 3 秒；灰色续写在继续输入时停止。</p>
+        <p class="input-footnote">模型生成建议 · 候选词最多 3 秒；灰色续写在继续输入时停止。</p>
       </div><aside class="reference-panel"><div class="section-heading"><h3>记录核对</h3><Icon class="mint-icon" name="bookmark" /></div>
         <div class="review-item"><span class="badge badge-amber">记录缺项</span><h3>{{ pupilProvided ? '已提供瞳孔相关来源' : '本次未记录瞳孔信息' }}</h3>
           <p>核对全文及来源；不会用历史正常值或推测补齐本次查体。</p><button class="text-button" @click="switchStage('facts')">返回事实核对</button></div>
