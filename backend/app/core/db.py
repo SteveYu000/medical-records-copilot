@@ -56,14 +56,16 @@ def all_models():
     from app.modules.completion import models as completion
     from app.modules.documents import models as documents
     from app.modules.identity import models as identity
+    from app.modules.imaging import models as imaging
     from app.modules.patients import models as patients
+    from app.modules.reasonableness import models as reasonableness
     from app.modules.recordings import models as recordings
     from app.modules.review import models as review
     from app.modules.rounds import models as rounds
     from app.modules.terminology import models as terminology
     from app.modules.transcription import models as transcription
     return (audio, audit, identity, patients, recordings, review, rounds, transcription,
-            clinical_facts, documents, terminology, completion)
+            clinical_facts, documents, terminology, completion, reasonableness, imaging)
 
 
 def insert_if_missing(db, model, values, conflict_columns):

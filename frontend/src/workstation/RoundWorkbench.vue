@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
-import { api, json, type Round } from '../api'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { analyzeImaging, api, json, type Round } from '../api'
 import AudioPlayback from '../audio/AudioPlayback.vue'
 import type { ClinicalDocument, DocumentConfirmation, Fact, FactsView, SectionId, Snapshot } from '../completion/types'
 import DocumentEditor from './DocumentEditor.vue'
 import RecordingPanel from './RecordingPanel.vue'
+import KnowledgePanel from './KnowledgePanel.vue'
 import Icon from './Icon.vue'
 import type { useWorkspace } from './useWorkspace'
 
-const props = defineProps<{ workspace: ReturnType<typeof useWorkspace>; active?: boolean; historyText?: string; historyTime?: string }>()
-const emit = defineEmits<{ dirty: [value: boolean]; saved: [value: ClinicalDocument];
+const props = defineProps<{ workspace: ReturnType<typeof useWorkspace>; active?: boolean; externalEditing?: boolean; historyText?: string; historyTime?: string }>()
+const emit = defineEmits<{ dirty: [value: boolean]; busy: [value: boolean]; saved: [value: ClinicalDocument];
   preview: [value: DocumentConfirmation]; 'new-record': []; 'open-round': [id: string] }>()
 const { patient, currentRound, user, config, review, phase, message } = props.workspace
 type Stage = 'input' | 'facts' | 'draft' | 'export'
@@ -32,6 +33,8 @@ const documentSnapshot = ref<Snapshot | null>(null)
 const documents = ref<DocumentItem[]>([])
 const termVersion = ref(0)
 const busy = ref(false)
+watch(busy, value => emit('busy', value), { flush: 'sync' })
+onUnmounted(() => emit('busy', false))
 const saveStatus = ref('正在加载')
 const acknowledgment = ref(false)
 const supplement = ref('')
@@ -42,13 +45,17 @@ const versionsDialog = ref<HTMLDialogElement>()
 const libraryDocument = ref<ClinicalDocument | null>(null)
 const libraryConfirmations = ref<DocumentConfirmation[]>([])
 const readonlyVersion = ref('')
+const imagingFile = ref<File | null>(null)
+const imagingKind = ref('ct')
+const imagingResult = ref('')
+const imagingError = ref('')
 const documentEpoch = ref(0)
 const pendingNote = computed({
   get: () => document.value?.pending_note ?? '',
   set: value => { if (document.value) { document.value.pending_note = value; markDocumentDirty(true) } },
 })
 const canWrite = computed(() => currentRound.value?.status === 'open' && currentRound.value.owner_id === user.value?.id)
-const blocked = computed(() => busy.value || props.workspace.busy.value || phase.value !== 'idle' || props.workspace.dirty.value)
+const blocked = computed(() => busy.value || props.workspace.busy.value || props.externalEditing || phase.value !== 'idle' || props.workspace.dirty.value)
 const currentFacts = computed(() => facts.value.items.filter(f => f.status !== 'rejected'
   && f.source.round_id === currentRound.value?.id
   && (f.source.kind !== 'round_input' || f.source.input_revision === currentRound.value?.input_revision)))
@@ -201,6 +208,23 @@ async function extractTranscript() {
     json('POST', { revision_id: review.value.revision_id }))
   await loadFacts(false); switchStage('facts')
 }
+function onImagingFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  imagingFile.value = input.files?.[0] ?? null; imagingError.value = ''
+}
+async function runImaging() {
+  if (!imagingFile.value) throw new Error('请先选择影像文件')
+  imagingError.value = ''
+  try {
+    const result = await analyzeImaging(patient.value!.id, imagingFile.value, imagingKind.value)
+    imagingResult.value = result.text || '模型未返回文字结论。'
+  } catch (caught) { imagingError.value = (caught as Error).message }
+}
+function useImaging() {
+  if (!imagingResult.value) return
+  inputText.value = (inputText.value ? inputText.value.replace(/\s*$/, '') + '\n' : '') + imagingResult.value
+  markInputDirty(); message.value = '影像结论已填入本次输入，请核对后整理事实。'
+}
 async function generate() {
   if (inputDirty.value) throw new Error('本次输入已修改，请先重新整理和核对')
   if (!selectedFacts.value.length) throw new Error('请至少核对并选择一条事实')
@@ -303,7 +327,15 @@ onMounted(() => void action(async () => {
   }
   reportDirty()
 }))
-defineExpose({ save: saveAll, openVersions, downloadCurrent: () => confirmation.value && download(confirmation.value),
+function syncDocument(value: ClinicalDocument) {
+  if (value.encounter_id !== patient.value?.id || value.round_id !== currentRound.value?.id) return
+  // The center edits the same revision; keep unsaved round input and fact selection intact.
+  document.value = JSON.parse(JSON.stringify(value)) as ClinicalDocument
+  docDirty.value = false; acknowledgment.value = false; documentEpoch.value++
+  reportDirty()
+}
+defineExpose({ save: saveAll, openVersions, syncDocument,
+  downloadCurrent: () => confirmation.value && download(confirmation.value),
   printCurrent: () => { if (confirmation.value) print(confirmation.value); else message.value = '请先确认当前版本后打印' } })
 </script>
 
@@ -319,6 +351,7 @@ defineExpose({ save: saveAll, openVersions, downloadCurrent: () => confirmation.
     </button>
   </div>
   <div class="work-content">
+    <p v-if="externalEditing" class="inline-notice">请先保存或放弃中间正文区的修改，再操作助手草稿。</p>
     <section id="stage-input" class="stage" role="tabpanel" :hidden="stage !== 'input'">
       <div class="stage-grid"><div>
         <div class="section-heading"><h2>本次查房输入</h2><span class="badge badge-neutral">文本 / 录音</span></div>
@@ -334,6 +367,20 @@ defineExpose({ save: saveAll, openVersions, downloadCurrent: () => confirmation.
           <button class="button button-secondary" :disabled="blocked || !review?.confirmation" @click="action(extractTranscript)">从已确认转写提取事实</button>
         </details>
         <p v-if="config?.asr_provider === 'demo'" class="inline-notice">当前为演示转写，输出不代表实际识别结果；真实识别需配置 ASR。</p>
+        <details class="imaging-details">
+          <summary>影像输入 · 多模态影像模型<span class="badge badge-neutral">{{ imagingResult ? '已生成结论' : '未使用' }}</span></summary>
+          <label class="field-label" for="imaging-file">影像文件（CT / MRI / X 光）<span>RADAR 等多模态影像模型</span></label>
+          <input id="imaging-file" type="file" accept="image/*,.nii,.nii.gz,.dcm" :disabled="blocked || !canWrite" @change="onImagingFile">
+          <label class="field-label">检查类型
+            <select v-model="imagingKind" :disabled="blocked || !canWrite"><option value="ct">CT</option><option value="mri">MRI</option><option value="xray">X 光</option></select></label>
+          <button class="button button-secondary" :disabled="blocked || !canWrite || !imagingFile" @click="action(runImaging)">调用影像模型分析</button>
+          <p v-if="imagingError" class="imaging-error" role="alert">{{ imagingError }}</p>
+          <div v-if="imagingResult" class="imaging-result">
+            <pre>{{ imagingResult }}</pre>
+            <button class="text-button" :disabled="blocked || !canWrite" @click="useImaging">填入本次输入</button>
+          </div>
+          <div class="inline-notice">影像结论来自多模态模型，仅供参考；核对后才写入本次输入，不自动成为事实。</div>
+        </details>
       </div><aside class="reference-panel history-reference">
         <div class="small-label">上次病程 · 仅作对照</div><h3>上次资料</h3>
         <p id="history-time">{{ historyTime || '暂无可用历史病历' }}</p>
@@ -406,6 +453,7 @@ defineExpose({ save: saveAll, openVersions, downloadCurrent: () => confirmation.
           <button class="text-button" @click="switchStage('facts')">查看确认来源</button></div>
         <label class="field-label" for="defer-reason">未处理事项说明（可选）</label><textarea id="defer-reason" v-model="pendingNote" rows="3" maxlength="2000" :disabled="blocked || !canWrite" placeholder="记录暂不处理或尚未获得信息的原因"></textarea>
         <small class="muted">助手草稿仍需医生核对，确认不等于医院签名。</small>
+        <KnowledgePanel :encounter-id="patient?.id" auto-load />
       </aside></div>
     </section>
     <section id="stage-export" class="stage" role="tabpanel" :hidden="stage !== 'export'">

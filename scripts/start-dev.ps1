@@ -44,6 +44,18 @@ if ($InstallDependencies -or -not (Test-Path -LiteralPath (Join-Path $frontendRo
 }
 $nodeExe = (Get-Command node -ErrorAction Stop).Source
 $viteScript = Join-Path $frontendRoot 'node_modules\vite\bin\vite.js'
+# 指南检索服务（backend/modules/pdf检索）需要 chromadb/kuzu/transformers 等依赖；
+# 依次尝试 RAG_PYTHON 环境变量、已知依赖环境、后端解释器。
+$ragRoot = Join-Path $projectRoot 'backend\modules\pdf检索'
+$ragCandidates = @($env:RAG_PYTHON, 'C:\D\codeEnvironment\pyhonEnv\python3.12.8\python.exe', $pythonExe)
+$ragPython = $null
+foreach ($candidate in $ragCandidates) {
+    if (-not $candidate -or -not (Test-Path -LiteralPath $candidate)) { continue }
+    & $candidate -c "import chromadb, kuzu, transformers" 2>$null
+    if ($LASTEXITCODE -eq 0) { $ragPython = $candidate; break }
+}
+$ragEnabled = [bool]$ragPython -and (Test-Path -LiteralPath (Join-Path $ragRoot 'api.py'))
+if ($ragEnabled) { Assert-DevPortsAvailable @(8077) }
 $started = @()
 $pidFileWritten = $false
 $nonce = [guid]::NewGuid().ToString('N')
@@ -51,9 +63,12 @@ try {
     $started += Start-Process -FilePath $pythonExe -ArgumentList '-m','app.dev_runner','api','--pid-file','../work/api-process.json','--nonce',$nonce -WorkingDirectory $backendRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $workRoot 'api.stdout.log') -RedirectStandardError (Join-Path $workRoot 'api.stderr.log')
     $started += Start-Process -FilePath $pythonExe -ArgumentList '-m','app.dev_runner','worker','--pid-file','../work/worker-process.json','--nonce',$nonce -WorkingDirectory $backendRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $workRoot 'worker.stdout.log') -RedirectStandardError (Join-Path $workRoot 'worker.stderr.log')
     $started += Start-Process -FilePath $nodeExe -ArgumentList ('"' + $viteScript + '"'),'--host','127.0.0.1','--port','5173','--strictPort' -WorkingDirectory $frontendRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $workRoot 'frontend.stdout.log') -RedirectStandardError (Join-Path $workRoot 'frontend.stderr.log')
+    if ($ragEnabled) {
+        $started += Start-Process -FilePath $ragPython -ArgumentList '-m','uvicorn','api:app','--app-dir',('"' + $ragRoot + '"'),'--host','127.0.0.1','--port','8077' -WorkingDirectory $ragRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $workRoot 'rag.stdout.log') -RedirectStandardError (Join-Path $workRoot 'rag.stderr.log')
+    }
+    $processDeadline = (Get-Date).AddSeconds(40)
     foreach ($mode in @('api','worker')) {
         $statePath = Join-Path $workRoot ($mode + '-process.json')
-        $deadline = (Get-Date).AddSeconds(15)
         while ($true) {
             $actualState = $null
             if (Test-Path -LiteralPath $statePath) {
@@ -65,7 +80,7 @@ try {
                 $started += $actual
                 break
             }
-            if ((Get-Date) -ge $deadline) { throw "$mode 进程未登记启动状态，请查看 work/$mode.stderr.log。" }
+            if ((Get-Date) -ge $processDeadline) { throw "$mode 进程未在 40 秒内登记本次启动状态，请查看 work/$mode.stderr.log。" }
             Start-Sleep -Milliseconds 200
         }
     }
@@ -85,7 +100,15 @@ try {
     if (-not (Wait-Ready { Invoke-WebRequest -Uri 'http://127.0.0.1:5173' -TimeoutSec 5 | Out-Null })) {
         throw '前端未在 30 秒内就绪。'
     }
+    if ($ragEnabled) {
+        if (Wait-Ready { Invoke-RestMethod -Uri 'http://127.0.0.1:8077/health' -TimeoutSec 5 | Out-Null } 30) {
+            Write-Output '指南检索服务已就绪：http://127.0.0.1:8077/'
+        } else {
+            Write-Output '指南检索服务暂未就绪（首次检索时才加载 bge-m3）。'
+        }
+    }
     Write-Output '测试页面：http://127.0.0.1:5173；账号 doctor，密码 demo-change-me。'
+    if ($ragEnabled) { Write-Output '指南检索服务：http://127.0.0.1:8077/（控制台 /）。' }
     Write-Output '服务日志在 work/；停止服务请运行 scripts/stop-dev.ps1。'
 } catch {
     $startupError = $_

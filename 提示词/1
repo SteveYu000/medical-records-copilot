@@ -1,0 +1,322 @@
+# 病历合理性审查模块（Review）· 设计规范与提示词（v1）
+
+> 本文把「每 5 分钟审查一次病历合理性」的原始需求整理为可落地的模块规范：
+> 定位、调度、流水线、临床提示词、输出 JSON 结构（LangChain 结构化输出），
+> 并给出与现有工程（`modules/pdf检索`、`backend/app/schemas.py`、PRD §7 数据表）对齐的字段标注。
+> 原始需求：先整合「既往病历 + 本次病历」→ AI 用 JSON 拆分病名 → RAG 检索父子块（子块命中标红）
+> → 并发对父块做相关度评分（提示词模版化，评分 3 次）→ Top-5 父块融入审查模板提示词
+> → 输出 JSON（LangChain 格式），按项目 md 说明的字段格式标注。
+
+---
+
+## 0. 一句话目标
+
+在神经外科查房/围手术期场景下，每 5 分钟对**当前病历**做一次**合理性审查**：
+结合该患者**既往病历**与**指南知识库**，从时间线、完整性、诊断—查体—影像一致性、
+既往—本次一致性等维度给出**分级提示**与**病历合理度评分**。
+
+**硬约束（沿用 PRD）：** AI 只出提示，红色为强提醒，**不阻断、不替代医生提交**；
+仅限本患者既往病历，不跨患者检索；历史内容不自动写入本次病历；
+无依据不臆断，不出现「可能有问题」式泛化提示。
+
+---
+
+## 1. 模块定位与放置
+
+| 项 | 约定 |
+|---|---|
+| 位置 | `modules/病历审查/`（与 `pdf检索/` 同级，独立可部署的 FastAPI 服务） |
+| 职责 | 定时审查 + 按需审查；对外暴露 HTTP 接口，供 `backend` 调用 |
+| 触发 | **默认每 5 分钟**由调度器对「存在未确认草稿」的就诊触发一次；**间隔可按科室/病情配置**；同时支持手动/提交前触发 |
+| 依赖 | `pdf检索` 混合检索服务（父块/子块）；文本模型（OpenAI 兼容，结构化输出）；`backend` 提供病历数据 |
+| 解耦 | 不内嵌 bge-m3/Chroma；通过 HTTP 调用 `pdf检索`（对齐 `backend/app/knowledge.py` 的方式） |
+
+建议目录：
+
+```text
+modules/病历审查/
+├─ api.py                 # FastAPI：/review、/review/{encounter_id}/latest、/health
+├─ pipeline.py            # 6 段流水线编排（S1..S6）
+├─ prompts.py             # 临床提示词模板（P1..P5，见 §5）
+├─ schemas.py             # LangChain 结构化输出模型（见 §6）
+├─ scoring.py             # 并发相关度评分 + 3 次聚合
+├─ reviewer.py            # 调用 backend/pdf检索 的客户端
+├─ scheduler.py           # 周期调度（与 APP_TASK_MODE 对齐：inline / celery）
+└─ config.py              # 端点、审查间隔(按科室/病情可配)、TopK、评分种子、阈值、并发度、因子权重
+```
+
+---
+
+## 2. 调度与幂等
+
+- 周期：默认 `REVIEW_INTERVAL_SECONDS = 300`（5 分钟）；**可按科室/病情覆盖**
+  （`config.py` 的 `interval_by_department` / `interval_by_severity`，缺省回落 300s）。
+- 扫描范围：`Draft.confirmed = false` 的就诊（未确认草稿）才审查。
+- **幂等键**：`(encounter_id, draft.version, draft.state_version)`。
+  同一版本已审查则跳过；事件/草稿版本变化（乐观锁 `state_version` 递增）才重新审查。
+- 并发：同一 `encounter_id` 加锁串行，避免重复审查；不同就诊并发。
+- 结果落库：写入审查表（字段对齐 PRD §7「病历合理度评分」「历史一致性事件」），
+  并记录审计 `AuditEvent(action="review.scored")`。
+
+---
+
+## 3. 输入
+
+| 输入 | 来源 | 说明 |
+|---|---|---|
+| 本次病历 | `backend` Draft + 已确认 `ClinicalEvent` | 现病史/查体/诊断/检查/用药等，带 `evidence_event_ids` 句级溯源 |
+| 既往病历 | 历史就诊记录（F-16） | 既往诊断、用药与过敏、手术、影像/检验随访、体征（意识/GCS、瞳孔） |
+| 指南知识库 | `pdf检索` 服务 | Chroma(稠密)+BM25(稀疏)+RRF，命中子块→父块全文 |
+
+**冲突不消除**：既往与本次矛盾的条目**并排保留**在 `conflicts`，交由审查提示与医生裁定。
+
+---
+
+## 4. 处理流水线（S1 → S6）
+
+```mermaid
+flowchart LR
+  A[本次病历] --> S1[S1 病历整合\n既往+本次 → 统一事实集]
+  B[既往病历] --> S1
+  S1 --> S2[S2 病名拆分\nJSON: 标准术语+原文span]
+  S2 --> S3[S3 RAG 父子块检索\n子块召回(高亮) + 父块回溯]
+  S3 --> S4[S4 父块相关度并发评分\n同模型 × 3 随机种子 → 聚合]
+  S4 --> S5[S5 Top-5 父块融入审查模板]
+  S5 --> S6[S6 审查输出\nLangChain 结构化 JSON]
+```
+
+- **S1 病历整合**：AI 把「既往病历 + 本次病历」整合为统一患者事实集，
+  每条事实带来源与溯源，矛盾条目单列。→ **P1**
+- **S2 病名拆分**：AI 以 **JSON** 拆分信息中涉及的**病名**（诊断/症状/综合征/既往病/并发症），
+  输出标准术语 + 原文 span（供标红）。→ **P2**
+- **S3 RAG 父子块检索**：用 S2 病名+上下文构造 query，检索子块做**召回并高亮**
+  （**子块级高亮**：整个命中的子块高亮；同时返回字符区间 `highlight_span` 供精确定位），
+  再按 `parent_id` 取**父块全文**做上下文。
+- **S4 父块相关度并发评分**：对每个父块**并发**调用评分提示词（**模版化**），
+  用**与 S5/S6 相同的模型**、以 **3 个不同随机种子**独立评分 3 次 → 去极值取均值/中位数；
+  方差过大则降权并在结果中标记。→ **P4**
+- **S5 Top-5 融合**：按聚合分取 **Top-5 父块**，作为「指南依据」注入审查模板提示词。→ **P5**
+- **S6 审查输出**：按 §6 的 LangChain 结构化输出生成 JSON，并按 §7 字段格式标注。
+
+---
+
+## 5. 临床思维提示词模板
+
+> 全部使用「系统角色 + 结构化输出」模式（对齐 `backend/app/providers.py` 的 `with_structured_output`）。
+> 原则：**只依据输入事实与检索证据**；无证据不臆断；缺口显式标记，不编造。
+
+### P1 · 病历整合（System）
+
+```text
+你是神经外科病历整合助手。将【既往病历】与【本次病历】整合为同一患者的统一事实集。
+
+规则：
+1. 只整合明确出现的事实，不推断、不补全、不合并同义但不确定的表述。
+2. 每条事实标注来源：history（既往）或 current（本次），并保留原始引用。
+3. 既往与本次**矛盾**的事实不得强行合并，逐个放入 conflicts，写明冲突点。
+4. 按时间排序（起病→就诊→检查→诊断→治疗→转归），未知时间标 unknown。
+5. 不得把既往信息当作本次已发生事实；不得替医生下结论。
+6. 输出严格遵循给定 JSON 结构。
+```
+
+### P2 · 病名拆分（System）
+
+```text
+你是医学概念抽取器，仅面向神经外科病历。
+
+任务：从整合事实中抽取全部病名类概念（诊断、症状、综合征、既往病、并发症、操作）。
+规则：
+1. 每条输出：标准术语 std_term、原文 raw_text、原文 span、类别 category、
+   极性 negated、确定性 certainty、来源 kind。
+2. 规范化到标准术语（如「脑出血/脑梗死/颅脑损伤/颅内肿瘤/脑积水」）；
+   无法归一保留原文并标 certainty=unknown。
+3. 区分：主诊断 / 并发症 / 既往病 / 症状学 / 阴性表述（如「无头痛」→ negated=true）。
+4. 家族史、疑似、待排需分别标注，不得作为确定诊断。
+5. 为每条病名附「检索用上下文关键词」（用于 S3 构造 query）。
+6. 输出严格 JSON。
+```
+
+### P3 · 检索与高亮规则（非提示词，工程规则）
+
+- 用 S2 的每条病名 + 上下文构造 query，调用 `pdf检索` `/search`（`topk_dense/sparse` → RRF）。
+- **子块**：命中即**子块级高亮**，返回 `chunk_id`、`doc_id`、`heading_path` 与字符区间 `highlight_span`（供前端精确定位）。
+- **父块**：按 `parent_id` 取 `parent_content` 作为评审与生成上下文。
+- 结果字段沿用 `pdf检索` 现有：`rank / chunk_id / doc_id / heading_path / block_type / content / parent_id / parent_content`。
+
+### P4 · 父块相关度评分（System，模版化，同模型 3 个随机种子各跑一次）
+
+```text
+你是临床循证相关性评审。给定【临床问题】与【候选指南父块】，评估该父块对回答问题的相关程度。
+
+评分维度（各 0–5，保留整数）：
+- 诊断/病种匹配度：父块讨论的病种与问题是否一致；
+- 处置相关性：是否直接回答诊断依据、检查、治疗、风险；
+- 证据直接性：是结论性规定还是泛泛叙述；
+- 时效与权威：是否为当前有效指南/规范；
+- 可操作性：能否直接用于病历质控检查项。
+
+输出：各维度分、总分（0–5，可为小数）、一句话理由、结论标签
+（高度相关/部分相关/不相关）。不得因父块篇幅长而加分；无依据时给低分并说明。
+仅输出 JSON。
+```
+
+模型与种子：**与 S5/S6 同一模型**；3 次评分使用 **3 个不同随机种子**（`temperature=0` 保持不变，
+种子仅用于打破并列/顺序敏感），并发执行，记录每次的种子与原始分。
+
+聚合：3 次独立评分的总分去极值取均值；三条「是否高度相关」标签的多数为最终标签；
+3 次方差 > 阈值时将该父块降权并标 `low_confidence=true`。
+
+### P5 · 病历合理性审查（System，融入 Top-5 父块）
+
+```text
+你是神经外科病历合理性审查专家（医疗质控视角）。依据【本次病历】【既往病历】与
+【Top-5 指南依据】，审查病历合理性，输出分级提示与合理度评分。
+
+临床思维审查维度：
+1. 时间线连贯性：起病→就诊→检查→诊断→治疗→转归是否自洽、有无倒置或断层。
+2. 主诉—现病史要素：含症状与时长时，现病史须有起病时间、性质、诱因、伴随症状。
+3. 诊断—查体—影像三方一致：诊断对应的必查查体（意识/GCS、瞳孔、肌力）与
+   必备检查（头颅 CT/MRI）是否到位；左右侧、部位、出血/梗死性质是否与影像相符。
+4. 既往—本次一致性：既往高血压 vs 本次血压；既往过敏 vs 本次用药；
+   既往手术/抗凝抗血小板 vs 本次手术计划；既往影像随访演变。
+5. 事实—证据支持率：本次病历事实句是否都能由已确认事件/原始证据支持。
+6. 书写规范符合度：强制项是否齐备。
+
+输出要求：
+- 每条 finding：severity（green/yellow/red）、factor、code、message、location、
+  evidence（来源：history/current/guideline + 引用）、suggestion、highlight_span。
+- 红色=关键字段空白或患者信息不符等法律风险，强提醒但**不阻断提交**。
+- 每条必须有触发原因与来源，禁止「可能有问题」式泛化提示。
+- 不得臆断未提及的事实；证据不足时标 unknown 并说明。
+- 输出严格遵循给定 JSON 结构。
+```
+
+---
+
+## 6. 输出 JSON 结构（LangChain 结构化输出）
+
+对应 `modules/病历审查/schemas.py`，用 `llm.with_structured_output(ReviewResult, method="json_schema")`
+（与 `backend/app/providers.py` 一致）。Pydantic 模型与字段注释：
+
+```python
+from typing import Literal
+from pydantic import BaseModel, Field
+
+Severity = Literal["green", "yellow", "red"]
+Factor = Literal["timeline", "completeness", "triad_consistency",
+                 "history_consistency", "fact_support", "norm_conformance"]
+Grade = Literal["优", "良", "存疑"]
+
+
+class EvidenceRef(BaseModel):
+    kind: Literal["history", "current", "guideline"]
+    ref: str = Field(description="history_id / event_id / 指南 parent_chunk_id")
+    quote: str = Field(description="支撑原文片段；不得改写")
+
+class DiagnosedTerm(BaseModel):
+    std_term: str
+    raw_text: str
+    category: Literal["diagnosis", "symptom", "syndrome",
+                      "past_disease", "complication", "procedure"]
+    negated: bool
+    certainty: Literal["confirmed", "suspected", "unknown"]
+    kind: Literal["history", "current"]
+    span: tuple[int, int] = Field(description="本次病历原文中的字符区间，用于子块级高亮精确定位")
+
+class GuidelineEvidence(BaseModel):
+    parent_chunk_id: str
+    doc_id: str | None = None
+    heading_path: str | None = None
+    parent_content: str
+    matched_child_ids: list[str] = Field(default_factory=list, description="命中的子块（子块级高亮）")
+    relevance: float = Field(ge=0, le=5, description="3 次评分去极值均值")
+    relevance_label: Literal["高度相关", "部分相关", "不相关"]
+    scores: list[float] = Field(default_factory=list, description="3 个随机种子的原始总分")
+    seeds: list[int] = Field(default_factory=list, description="3 次评分所用随机种子")
+    low_confidence: bool = False
+
+class ReviewFinding(BaseModel):
+    code: str
+    severity: Severity
+    factor: Factor
+    message: str = Field(description="具体、可执行，禁止泛化表述")
+    location: str | None = None
+    evidence: list[EvidenceRef] = Field(default_factory=list)
+    suggestion: str | None = None
+    highlight_span: tuple[int, int] | None = None
+
+class FactorScore(BaseModel):
+    factor: Factor
+    score: int = Field(ge=0, le=100)
+    reason: str
+
+class ReasonablenessScore(BaseModel):
+    total_score: int = Field(ge=0, le=100)
+    grade: Grade
+    factor_scores: list[FactorScore]
+
+class ReviewResult(BaseModel):
+    encounter_id: str
+    state_version: int = Field(description="审查所基于的草稿状态版本（乐观锁）")
+    scored_at: str = Field(description="ISO-8601 时间戳")
+    diagnoses: list[DiagnosedTerm]
+    guidelines: list[GuidelineEvidence] = Field(max_length=5, description="Top-5 父块依据")
+    findings: list[ReviewFinding]
+    score: ReasonablenessScore
+    degraded: bool = Field(description="历史不可用/检索失败等降级标记")
+    degrade_reason: str | None = None
+    model_id: str | None = None
+```
+
+---
+
+## 7. 输出字段标注（按项目 md 字段格式）
+
+### 7.1 病历合理度评分（对齐 PRD §7.1）
+
+| 对象 | 字段 |
+|---|---|
+| 病历合理度评分 | `score_id、encounter_id、draft_id、total_score、grade（优/良/存疑）、factor_scores、evidence_refs、state_version、model_id、degraded、degrade_reason、scored_at` |
+| 历史一致性事件 | `consistency_id、draft_id、history_id、factor（时间线/既往-本次/用药过敏/影像随访）、level、reason、source_refs、review_status` |
+| 审查发现 | `finding_id、score_id、code、severity（green/yellow/red）、factor、message、location、evidence_refs、suggestion、highlight_span、review_status` |
+| 病名拆分 | `term_id、score_id、std_term、raw_text、category、negated、certainty、kind、span、retrieval_keys` |
+| 指南依据 | `evidence_id、score_id、parent_chunk_id、doc_id、heading_path、matched_child_ids、relevance、relevance_label、scores、seeds、low_confidence` |
+
+### 7.2 关键埋点（对齐 PRD §7.2）
+
+`review_triggered（周期/手动）、review_completed、review_degraded、
+reasonableness_scored、history_consistency_alert、
+guideline_retrieved（父子块命中）、guideline_relevance_scored（含 3 次评分、种子与方差）、
+finding_shown/accepted/ignored、red_alert_confirmed`。
+
+### 7.3 复用字段来源（现网已存在）
+
+- 指南检索结果直接复用 `backend/app/schemas.py::GuidelineHit`
+  （`rank/chunk_id/doc_id/heading_path/block_type/content/parent_id/parent_content`）。
+- 提示词实现方式对齐 `backend/app/providers.py` 的
+  `ChatOpenAI.with_structured_output(..., method="json_schema")`（`temperature=0`）。
+- 检索调用对齐 `backend/app/knowledge.py`（HTTP 调 `pdf检索`，不内嵌向量库）。
+
+---
+
+## 8. 边界、降级与安全
+
+| 场景 | 处理 |
+|---|---|
+| 既往病历不可用/权限不足/解析失败 | `degraded=true`，仅基于本次病历审查并显式标注，**不阻塞**。 |
+| 无模型密钥 | 走透明降级：仅规则化检查（缺失主诉/查体/诊断—检查三元等），输出降级标记。 |
+| 检索服务不可用 | 跳过指南依据，`degrade_reason="retrieval_unavailable"`，其余维度照常。 |
+| 评分方差过大 | 该父块 `low_confidence=true` 并降权，不进入 Top-5 或仅在依据中标注。 |
+| 患者身份不符 | 触发红色「粘贴/张冠李戴」告警（对齐 F-04 US-12）。 |
+| 隐私 | 仅限本患者既往病历；不跨患者检索；不将历史内容写入正文。 |
+
+---
+
+## 9. 已确认决策
+
+1. **审查频率**：默认 300s，**按科室/病情可配**（外置到 `config.py`）。
+2. **S4 评分模型/种子**：与 S5/S6 用**同一模型**；3 次评分用**同模型 + 3 个不同随机种子**（非重试）。
+3. **标红/高亮**：采用**子块级高亮**（命中子块整体高亮），`highlight_span` 仅作精确定位辅助。
+4. **因子权重与「优/良/存疑」阈值**：确认固化为配置（`config.py`），上线前由临床复核数值。
+
+> 以上决策已回写到 §1、§2、§4、§5、§6、§7。

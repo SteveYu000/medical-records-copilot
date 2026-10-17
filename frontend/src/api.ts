@@ -4,9 +4,9 @@ export class ApiError extends Error {
   }
 }
 
-export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function api<T>(path: string, init: RequestInit = {}, timeoutMs = 20000): Promise<T> {
   const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), 20000)
+  const timeout = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const response = await fetch(`/api${path}`, {
       ...init, credentials: 'same-origin', signal: controller.signal,
@@ -52,4 +52,69 @@ export interface Review {
   confirmation: { actor_id: string; created_at: number } | null; suggestions: Suggestion[];
   history: { id: string; number: number; author_id: string; created_at: number }[];
 }
-export interface RuntimeConfig { asr_provider: string; text_model_provider: string; max_recording_seconds: number; max_pending_bytes: number }
+export interface RuntimeConfig {
+  asr_provider: string; text_model_provider: string; text_model_protocol?: string;
+  max_recording_seconds: number; max_pending_bytes: number;
+}
+export interface GuidelineHit {
+  rank: number; chunk_id: string; doc_id: string | null; heading_path: string | null;
+  block_type: string | null; content: string; parent_id: string | null; parent_content: string
+}
+export interface GuidelineSearch { query: string; model: string | null; count: number; cached: boolean; results: GuidelineHit[] }
+
+export const searchKnowledge = (query: string, topk = 5, doc?: string) =>
+  api<GuidelineSearch>('/knowledge/search?q=' + encodeURIComponent(query) + '&topk=' + topk + (doc ? '&doc=' + encodeURIComponent(doc) : ''))
+export const getGuidelines = (encounterId: string, topk = 5) =>
+  api<GuidelineSearch>('/encounters/' + encounterId + '/guidelines?topk=' + topk)
+export const getKnowledgeHealth = () => api<{ status: string }>('/knowledge/health')
+
+export interface ReasonablenessTerm {
+  id: string; std_term: string; raw_text: string; category: string; negated: boolean; certainty: string;
+  kind: string; span_start: number; span_end: number; retrieval_keys: string[];
+}
+export interface ReasonablenessGuideline {
+  id: string; parent_chunk_id: string; doc_id: string | null; heading_path: string | null;
+  parent_content: string; matched_child_ids: string[]; matched_child_texts: string[]; relevance: number; relevance_label: string;
+  scores: number[]; seeds: number[]; low_confidence: boolean;
+}
+export interface ReasonablenessFinding {
+  id: string; code: string; severity: 'green' | 'yellow' | 'red'; factor: string; message: string;
+  location: string | null; evidence: unknown[]; suggestion: string | null;
+  highlight_start: number | null; highlight_end: number | null; review_status: string;
+}
+export interface FactorScore { factor: string; score: number; reason: string }
+export interface ReasonablenessRun {
+  id: string; encounter_id: string; document_id: string; state_version: number; total_score: number;
+  grade: string; factor_scores: FactorScore[]; degraded: boolean; degrade_reason: string | null;
+  no_evidence?: boolean;
+  model_id: string | null; scored_at: number; terms: ReasonablenessTerm[];
+  guidelines: ReasonablenessGuideline[]; findings: ReasonablenessFinding[];
+}
+
+export const getReasonableness = (documentId: string) =>
+  api<ReasonablenessRun | null>('/documents/' + documentId + '/reasonableness')
+export const runReasonableness = (documentId: string) =>
+  api<ReasonablenessRun>('/documents/' + documentId + '/reasonableness', { method: 'POST' }, 120000)
+export const decideReasonablenessFinding = (findingId: string, status: string) =>
+  api<ReasonablenessFinding>('/reasonableness/findings/' + findingId, json('PATCH', { review_status: status }))
+
+export interface ImagingStudy {
+  id: string; encounter_id: string; kind: string; filename: string; model_id: string | null;
+  findings: string; impression: string; degraded: boolean; created_at: number;
+}
+export interface ImagingAnalysis { study: ImagingStudy; text: string }
+
+// 影像输入：原始二进制 body（避免 multipart 依赖），元数据走查询参数。
+export async function analyzeImaging(encounterId: string, file: File, kind: string): Promise<ImagingAnalysis> {
+  const query = new URLSearchParams({ kind, filename: file.name })
+  const response = await fetch('/api/encounters/' + encounterId + '/imaging?' + query.toString(), {
+    method: 'POST', credentials: 'same-origin', body: file,
+    headers: { 'Content-Type': file.type || 'application/octet-stream' },
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}))
+    const detail = body.detail ?? {}
+    throw new ApiError(response.status, typeof detail === 'string' ? detail : detail.message ?? `影像分析失败 (${response.status})`, detail)
+  }
+  return await response.json() as ImagingAnalysis
+}

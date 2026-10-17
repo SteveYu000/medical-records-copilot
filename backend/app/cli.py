@@ -79,6 +79,8 @@ def main():
                     ids = due_jobs(db, limit=10)
                 for job_id in ids:
                     run_job(job_id)
+                from app.modules.reasonableness.scheduler import tick as review_tick
+                review_tick()
                 if arguments.once:
                     break
                 time.sleep(max(0.1, arguments.poll))

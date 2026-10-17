@@ -1,0 +1,16 @@
+{
+  "chunk_source": "../pdf分块/父子分块算法（最终)/output",
+  "index_dir": "index",
+  "data_dir": "data",
+  "uploads_dir": "uploads",
+  "embedding_model_id": "BAAI/bge-m3",
+  "embedding_batch": 16,
+  "embedding_maxlen": 256,
+  "chroma_collection": "chunks",
+  "topk_dense": 30,
+  "topk_sparse": 30,
+  "topk_final": 10,
+  "rrf_k": 60,
+  "use_reranker": false,
+  "reranker_model_id": "BAAI/bge-reranker-v2-m3"
+}
