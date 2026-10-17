@@ -60,6 +60,10 @@ test('workstation saves sources, cancels completion, freezes confirmations and p
   await expect(candidates.getByRole('button', { name: '神志清楚', exact: true })).toBeVisible({ timeout: 3000 })
   await expect(candidates.locator('.selected')).toHaveCount(0)
   await editor.press('ArrowDown'); await editor.press('Enter')
+  // A grey fact preview can already match the expected text. Wait for the
+  // asynchronous acceptance to finish before starting the next edit.
+  await expect(candidates).toHaveCount(0)
+  await expect(page.locator('.completion-ghost')).toHaveCount(0)
   await expect(editor).toHaveText(/神志(?:清楚|不清)/)
   await editor.fill('查体：')
   await expect(page.locator('.completion-ghost')).toBeVisible({ timeout: 12000 })

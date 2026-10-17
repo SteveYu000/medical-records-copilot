@@ -8,10 +8,11 @@ import { api, json } from '../api'
 import { CompletionCoordinator } from '../completion/coordinator'
 import { GhostExtension, ghostKey } from '../completion/ghost'
 import type { Candidate, ClinicalDocument, CompletionResult, SectionId } from '../completion/types'
-const props = defineProps<{ document: ClinicalDocument; termVersion: number; active: boolean; readonly?: boolean }>()
+const props = defineProps<{ document: ClinicalDocument; termVersion: number; active: boolean; readonly?: boolean;
+  singleSection?: SectionId; inputId?: string; label?: string }>()
 const emit = defineEmits<{ dirty: [value: boolean]; error: [message: string] }>()
 const document = ref<ClinicalDocument | null>(props.document)
-const sectionId = ref<SectionId>(props.document.sections[0]!.id)
+const sectionId = ref<SectionId>(props.singleSection ?? props.document.sections[0]!.id)
 const termVersion = computed(() => props.termVersion)
 const editor = shallowRef<Editor>()
 const ghost = ref<CompletionResult | null>(null)
@@ -40,13 +41,13 @@ function persistSection() {
 }
 function openDocument(value: ClinicalDocument) {
   coordinator?.dispose(); editor.value?.destroy(); editor.value = undefined
-  document.value = value; sectionId.value = value.sections[0]!.id
+  document.value = value; sectionId.value = props.singleSection ?? value.sections[0]!.id
   accepted = []; markDirty(false)
   coordinator = new CompletionCoordinator(value.id, {
     context: () => {
       const instance = editor.value
       const doc = document.value
-      if (!props.active || !instance || !doc || !instance.isFocused || !instance.state.selection.empty) return null
+      if (!props.active || props.readonly || !instance || !doc || !instance.isFocused || !instance.state.selection.empty) return null
       const { from } = instance.state.selection
       // The text around the caret is bounded and uses the current unsaved editor state.
       const prefix = instance.state.doc.textBetween(0, from, '\n').slice(-8000)
@@ -76,7 +77,8 @@ function openDocument(value: ClinicalDocument) {
       underline: false, trailingNode: false }), GhostExtension],
     content: section.value!.editor_json,
     editorProps: {
-      attributes: { role: 'textbox', 'aria-label': '本次病历草稿', 'aria-multiline': 'true' },
+      attributes: { role: 'textbox', 'aria-label': props.label ?? '本次病历草稿', 'aria-multiline': 'true',
+        ...(props.inputId ? { id: props.inputId } : {}) },
       handleKeyDown(_view, event) {
         if (event.isComposing || coordinator?.composing) return false
         if ((event.ctrlKey || event.metaKey) && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase())) {
@@ -182,7 +184,8 @@ async function acceptGhost() {
 }
 
 watch(() => props.document, value => { coordinator?.cancel(); document.value = value })
-watch(() => props.active, value => { if (!value) coordinator?.cancel() })
+watch(() => props.active, value => { if (value) coordinator?.changed(false); else coordinator?.cancel() })
+watch(() => props.termVersion, () => coordinator?.changed(false))
 watch(() => props.readonly, value => { coordinator?.cancel(); editor.value?.setEditable(!value, false) })
 watch(error, value => { if (value) emit('error', value) })
 onMounted(() => openDocument(props.document))
@@ -193,7 +196,7 @@ defineExpose({ flush: persistSection, cancel: () => coordinator?.cancel(),
 </script>
 <template>
   <div class="document-editor">
-    <div class="editor-chapters" role="group" aria-label="编辑章节">
+    <div v-if="!singleSection" class="editor-chapters" role="group" aria-label="编辑章节">
       <button v-for="part in document?.sections" :key="part.id" type="button"
         :class="{ active: sectionId === part.id }" :aria-pressed="sectionId === part.id"
         @click="changeSection(part.id)">{{ part.title }}</button>
@@ -206,11 +209,11 @@ defineExpose({ flush: persistSection, cancel: () => coordinator?.cancel(),
         <small v-if="item.mutual_group">需医生选择</small>
       </li>
     </ul>
-    <div class="completion-status" role="status" aria-label="补全状态">
+    <div v-if="!singleSection || hint || ghost?.text" class="completion-status" role="status" aria-label="补全状态">
       <span>{{ hint }}</span><button v-if="ghost?.text" class="text-button" :disabled="accepting"
         @mousedown.prevent @click="acceptGhost">接受续写 · Tab</button>
     </div>
-    <p class="input-footnote">↑↓ 选择 · Enter 接受候选 · Tab 接受续写 · Esc 关闭 · Ctrl/Cmd+Z 撤销</p>
+    <p v-if="!singleSection" class="input-footnote">↑↓ 选择 · Enter 接受候选 · Tab 接受续写 · Esc 关闭 · Ctrl/Cmd+Z 撤销</p>
     <div v-if="section?.bindings.length" class="inline-notice">
       <p v-for="binding in section.bindings" :key="binding.request_id">续写来源：{{ binding.text }} · 待医生核对</p>
     </div>
