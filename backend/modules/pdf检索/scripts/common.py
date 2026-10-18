@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import tempfile
+import threading
 from pathlib import Path
 
 MODULE_DIR = Path(__file__).resolve().parent.parent
@@ -166,10 +167,18 @@ class BGEM3Encoder:
         self._tokenizer = None
         self._model = None
         self._torch = None
+        self._lock = threading.Lock()
 
     def _ensure_loaded(self):
-        if self._model is not None:
+        # 并发首请求可能同时触发加载；必须等全部字段就绪后再返回，
+        # 否则另一线程会看到 _model 已赋值但 _torch 仍为 None 而崩溃。
+        if self._model is not None and self._torch is not None:
             return self._tokenizer, self._model, self._torch
+        with self._lock:
+            if self._model is not None and self._torch is not None:
+                return self._tokenizer, self._model, self._torch
+            return self._load()
+    def _load(self):
         import torch
         from huggingface_hub import snapshot_download
         from transformers import AutoModel, AutoTokenizer

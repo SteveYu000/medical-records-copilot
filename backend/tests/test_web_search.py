@@ -1,5 +1,8 @@
 """二级爬虫检索（移植 HyKGE utils/search_web）：抓取解析、缓存、相似度过滤。"""
 
+import json
+from urllib.parse import quote
+
 from app.core.config import Settings
 from app.modules.reasonableness import service, web_search
 
@@ -107,3 +110,83 @@ def test_web_guidelines_without_embedder_keeps_all(monkeypatch):
     items = service._web_guidelines(["脑膜瘤", "肺炎"], "脑膜瘤")
     assert {item["parent_chunk_id"] for item in items} == {"web:脑膜瘤", "web:肺炎"}
     assert all(item["low_confidence"] for item in items)
+
+def test_first_paragraph_skips_empty_paragraphs():
+    parser = web_search._FirstParagraph()
+    parser.feed("<title>脑膜瘤</title><p> </p><p>第一段有效文本</p><p>第二段</p>")
+    assert parser.title == "脑膜瘤"
+    assert parser.text == "第一段有效文本"
+
+
+def test_web_searcher_encodes_entity_url_and_skips_blank(monkeypatch):
+    searcher = web_search.WebSearcher()
+    urls = []
+    monkeypatch.setattr(searcher, "fetch",
+                        lambda url: (urls.append(url) or _FakeResponse("<p>摘要</p>")))
+    assert searcher.search_entity_description("脑 膜瘤") == "摘要"
+    assert urls == [web_search.BASE_URL + quote("脑 膜瘤")]
+    assert searcher.search_entity_description("   ") is None
+    assert len(urls) == 1
+
+
+def test_web_searcher_deduplicates_and_skips_blank_entities(monkeypatch):
+    searcher = web_search.WebSearcher()
+    seen = []
+    monkeypatch.setattr(searcher, "search_entity_description",
+                        lambda name: (seen.append(name) or name + "摘要"))
+    result = searcher.search_entity_descriptions(["脑膜瘤", " ", "脑膜瘤", "肺炎"])
+    assert seen == ["脑膜瘤", "肺炎"]
+    assert result == {"脑膜瘤": "脑膜瘤摘要", "肺炎": "肺炎摘要"}
+
+
+def test_dictionary_reads_persisted_cache_without_fetching(tmp_path):
+    cache_file = tmp_path / "cache.json"
+    cache_file.write_text(json.dumps({"脑膜瘤": "缓存摘要", "不存在": None}, ensure_ascii=False), encoding="utf-8")
+
+    class _Searcher(web_search.WebSearcher):
+        def search_entity_description(self, query):
+            raise AssertionError("命中缓存时不应抓取")
+
+    dictionary = web_search.EncyclopediaDictionary(cache_file=cache_file, searcher=_Searcher())
+    assert dictionary.lookup_word("脑膜瘤") == "缓存摘要"
+    assert dictionary.lookup_word("不存在") is None
+    assert dictionary.search_entity_descriptions(["脑膜瘤", "不存在"]) == {"脑膜瘤": "缓存摘要"}
+
+
+def test_dictionary_fetches_only_missing_entries(tmp_path):
+    cache_file = tmp_path / "cache.json"
+    cache_file.write_text(json.dumps({"已有": "旧摘要"}, ensure_ascii=False), encoding="utf-8")
+    calls = []
+
+    class _Searcher(web_search.WebSearcher):
+        def search_entity_descriptions(self, names):
+            calls.extend(names)
+            return {name: name + "摘要" for name in names}
+
+    dictionary = web_search.EncyclopediaDictionary(cache_file=cache_file, searcher=_Searcher())
+    result = dictionary.search_entity_descriptions(["已有", "新增", "新增"])
+    assert calls == ["新增"]
+    assert result == {"已有": "旧摘要", "新增": "新增摘要"}
+    assert json.loads(cache_file.read_text(encoding="utf-8"))["新增"] == "新增摘要"
+
+
+def test_web_guidelines_limits_entities_and_results(monkeypatch):
+    monkeypatch.setattr(service, "get_settings", lambda: Settings(
+        reasonableness_web_enable=True, reasonableness_web_max_entities=2, review_top_parents=1))
+    names = []
+
+    class _Dict:
+        def search_entity_descriptions(self, values):
+            names.extend(values)
+            return {"A": "摘要A", "B": "摘要B", "C": "摘要C"}
+
+    def _no_embed(texts):
+        raise RuntimeError("no embedder")
+
+    monkeypatch.setattr(service.web_search, "dictionary", lambda: _Dict())
+    monkeypatch.setattr(service.knowledge, "embed", _no_embed)
+    items = service._web_guidelines(["A", "A", "B", "C"], "A")
+    assert names == ["A", "B"]
+    assert len(items) == 1
+    assert items[0]["parent_chunk_id"] == "web:A"
+    assert items[0]["low_confidence"] is True

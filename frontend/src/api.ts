@@ -119,3 +119,29 @@ export async function analyzeImaging(encounterId: string, file: File, kind: stri
   }
   return await response.json() as ImagingAnalysis
 }
+
+export interface AdminUser extends User { active: boolean }
+export interface AdminUserList { items: AdminUser[]; total: number }
+export interface AdminUserCreate {
+  username: string; name: string; department: string; role: 'doctor' | 'admin'; password: string
+}
+export interface AdminUserUpdate {
+  name?: string; department?: string; role?: 'doctor' | 'admin'; active?: boolean
+}
+export interface AuditLog {
+  id: string; actor_id: string | null; actor_username: string | null; actor_name: string | null
+  action: string; target_type: string; target_id: string; details: Record<string, unknown>; created_at: number
+}
+export interface AuditLogList { items: AuditLog[]; total: number; limit: number; offset: number }
+
+export const listAdminUsers = (params: URLSearchParams) =>
+  api<AdminUserList>('/admin/users?' + params.toString())
+export const createAdminUser = (body: AdminUserCreate) =>
+  api<AdminUser>('/admin/users', json('POST', body))
+export const updateAdminUser = (id: string, body: AdminUserUpdate) =>
+  api<AdminUser>('/admin/users/' + id, json('PATCH', body))
+export const resetAdminPassword = (id: string, password: string) =>
+  api<{ ok: boolean }>('/admin/users/' + id + '/password', json('POST', { password }))
+export const listAuditLogs = (params: URLSearchParams) =>
+  api<AuditLogList>('/audit?' + params.toString())
+export const listAuditActions = () => api<{ items: string[] }>('/audit/actions')

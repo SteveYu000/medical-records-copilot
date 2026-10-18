@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError, TimeoutError
 
 from app.core.config import get_settings
 from app.core.db import all_models, session_factory
+from app.modules.admin.router import router as admin
 from app.modules.audio.router import router as audio
 from app.modules.audit.router import router as audit
 from app.modules.clinical_facts.router import router as clinical_facts
@@ -26,7 +27,7 @@ from app.modules.transcription.router import router as transcription
 all_models()
 app = FastAPI(title="智能病历 · 患者与查房录音", version="0.1.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 for router in (identity, patients, rounds, recordings, audio, transcription, review, audit,
-               clinical_facts, documents, terminology, completion, knowledge, reasonableness, imaging):
+               clinical_facts, documents, terminology, completion, knowledge, reasonableness, imaging, admin):
     app.include_router(router, prefix="/api")
 
 

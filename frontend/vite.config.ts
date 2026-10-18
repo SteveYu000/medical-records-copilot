@@ -11,5 +11,9 @@ export default defineConfig({
   plugins: [vue()],
   optimizeDeps: { include: ['libopus-wasm'] },
   server: { proxy },
-  preview: { proxy, headers: { 'Content-Security-Policy': policy, 'X-Content-Type-Options': 'nosniff' } },
+  preview: {
+    proxy,
+    headers: { 'Content-Security-Policy': policy, 'X-Content-Type-Options': 'nosniff' },
+    allowedHosts: ['38.95.74.93', '38-95-74-93.sslip.io'],
+  },
 })

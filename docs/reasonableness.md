@@ -17,8 +17,8 @@
 | 存储 | `backend/migrations/versions/c3f1a9d24b7e_reasonableness_review.py`、`d4b2e7c9a1f3_reasonableness_child_texts.py` | 建表 + 增 `matched_child_texts` |
 | 提示词 | `reasonableness/prompts.py` | P1 整合 / P2 病名拆分 / P4 父块评分 / P5 审查（临床思维） |
 | 模型调用 | `reasonableness/text_ai.py` | 结构化输出；`responses`/`chat`(DeepSeek) 双协议（`structured` L104） |
-| 检索 | `reasonableness/retrieval.py` | 代 `knowledge` 调 RAG，按 `parent_id` 聚合、去重子块、带 `min_score`（`retrieve` L21） |
-| 评分 | `reasonableness/scoring.py` | 父块相关度：同模型 3 种子并发 + 聚合（`score_parents` L82） |
+| 检索 | `reasonableness/retrieval.py` | 代 `knowledge` 调 RAG，按 `parent_id` 聚合、去重子块，记录 `rank_by_query` 供 RRF |
+| 评分 | `reasonableness/scoring.py` | 父块相关度：**RRF 名次融合**（`rrf_score_parents`） |
 | 编排 | `reasonableness/service.py` | **核心**：S1–S6 流水线、规则检查、评分、落库、视图（`execute_review` L243） |
 | 调度 | `reasonableness/scheduler.py` | 周期触发（`tick` L22） |
 | 接口 | `reasonableness/router.py` | HTTP 端点 |
@@ -44,7 +44,7 @@ flowchart LR
 - **S1 整合** `_integrate`(L124)：模型可用 → `prompts.P1` + `text_ai.structured`（JSON）；否则按行规则拼事实。
 - **S2 病名拆分** `_split_terms`(L138)：优先 `prompts.P2`（标准术语 + 极性 + 确定性 + 来源）；否则 `_rule_terms`(L108) 用 `DISEASE_TERMS` 词表 + 否定词窗口。
 - **S3 检索** `retrieval.retrieve`(`retrieval.py:21`)：以「本次非否定病名」为 query 调 `knowledge.search`，子块命中 → 按 `parent_id` 聚合成父块，保留 `matched_child_ids/matched_child_texts`（用于**信息性高亮**）。
-- **S4 评分** `scoring.score_parents`(`scoring.py`)：**0–1** 相关度。①粗筛 N→M（`review_score_prefilter`，按 RAG 稠密 `score` 或启发式）；②分批评分（每批 `review_score_batch` 块，`P4_SCORE_BATCH` 一次给整批打分）；③每批多个固定种子（`review_score_samples`）→ `_aggregate` 去极值均值 + 多数标签 + 方差过大标 `low_confidence`；④某批失败 → 回退逐块 `P4_SCORE`，再失败 → `heuristic_score`；无模型全程启发式。
+- **S4 评分** `scoring.rrf_score_parents`(`scoring.py`)：**RRF（Reciprocal Rank Fusion）**——把每个病名 query 的检索结果视为有序列表，`rrf(parent) = Σ_q 1/(k + rank_q(parent) + 1)`（`k=60`）；`relevance` 按理论最大值归一化到 0–1 展示，`relevance_label` 按融合名次给出（前 1/3 高度相关）。**不再调用模型打分**，只依赖名次，天然可融合多病名/多检索器。
 - **S5 融合**：按聚合分降序取 `review_top_parents`（默认 5）作为「指南依据」。
 - **S6 审查** `_build_findings` 规则化检查 + `_factor_scores` 计算因子分/总分/等级；落库 4 张表并写 `audit`。
 
@@ -67,15 +67,13 @@ flowchart LR
 
 前端高亮：**病名 / 指南命中子块为信息性高亮（非红）**；仅 red finding 的 evidence 引用片段在正文标**红**。
 
-## 指南检索：阈值 → 二级爬虫检索 → 不知道
+## 指南检索：RRF 阈值 → 二级爬虫检索 → 不知道
 
-- RAG `/search` 返回每条命中的稠密 **cosine `score`**，并支持入参 `min_score` 过滤（`modules/pdf检索/scripts/search.py`、`api.py`）。
-- `execute_review`：
-  1. **一级**：`min_score = review_min_score`（默认 **0.68**）检索本地指南。
-  2. **全部低于阈值**（一级无命中）且 `REASONABLENESS_WEB_ENABLE=true` → **二级爬虫检索（移植 HyKGE `utils/search_web`）**：抓取 **A+医学百科**（`a-hospital.com/w/{病名}`）首段摘要，用 `knowledge.embed` 做“查询—摘要” cosine 过滤（`reasonableness_web_sim_threshold`，默认 **0.2**），命中摘要作为「指南依据」（`doc_id=web:a-hospital.com`）。
-  3. 仍为空 → 记 `no_evidence`，提示「未检索到达到阈值的指南依据 —— **不知道**」；web 失败记 `web_unavailable`。
-- 视图 `build_view` 额外给出 `no_evidence` 字段，供前端显示。
-- 实现：`reasonableness/web_search.py`（`WebSearcher` 抓取 + `EncyclopediaDictionary` 缓存）、`service._web_guidelines`；检索服务 `/embed` 提供向量（`modules/pdf检索/api.py`）。`review_min_score_fallback` 已弃用（由二级爬虫检索取代）。
+- **一级**：`retrieval.retrieve(query_terms, topk)` 召回本地指南父子块，并记录每个病名 query 下父块的名次 `rank_by_query`。
+- `scoring.rrf_score_parents` 做 **RRF 融合**，再**按 RRF 相关度阈值 `review_min_rrf`（默认 0.12）过滤**，取 Top-5。过滤只看 RRF 指标，不看稠密分数。
+- 全部低于阈值且 `REASONABLENESS_WEB_ENABLE=true` → **二级爬虫检索（移植 HyKGE `utils/search_web`）**：抓取 **A+医学百科**（`a-hospital.com/w/{病名}`）首段摘要，用 `knowledge.embed` 做“查询—摘要” cosine 过滤（`reasonableness_web_sim_threshold`，默认 **0.2**），命中摘要作为「指南依据」（`doc_id=web:a-hospital.com`）。
+- 仍为空 → 记 `no_evidence`，提示「未检索到 RRF 相关度不低于阈值的指南依据 —— **不知道**」；web 失败记 `web_unavailable`。
+- 实现：`reasonableness/web_search.py`（`WebSearcher` 抓取 + `EncyclopediaDictionary` 缓存）、`service._web_guidelines`；检索服务 `/embed` 提供向量（`modules/pdf检索/api.py`）。`review_min_score / review_min_score_fallback` 不再用于 S4 过滤。
 
 ## 触发与接口
 
@@ -101,7 +99,9 @@ flowchart LR
 
 ## 配置项（`core/config.py` / `.env`）
 
-`REASONABLENESS_ENABLED`、`REVIEW_INTERVAL_SECONDS`、`REVIEW_INTERVAL_BY_DEPARTMENT`、`REVIEW_TOPK_CHILDREN`、`REVIEW_TOP_PARENTS`、`REVIEW_SCORE_SAMPLES`、`REVIEW_SCORE_CONCURRENCY`、`REVIEW_SCORE_PREFILTER`、`REVIEW_SCORE_BATCH`、`REVIEW_MIN_SCORE`（`REVIEW_MIN_SCORE_FALLBACK` 已弃用）、`REASONABLENESS_WEB_ENABLE`、`REASONABLENESS_WEB_SIM_THRESHOLD`、`REASONABLENESS_WEB_TIMEOUT_SECONDS`、`REASONABLENESS_WEB_PROXY`、`REASONABLENESS_WEB_CACHE_FILE`、`REASONABLENESS_WEB_MAX_ENTITIES`、`REASONABLENESS_GRADE_GOOD`、`REASONABLENESS_GRADE_FAIR`。
+`REASONABLENESS_ENABLED`、`REVIEW_INTERVAL_SECONDS`、`REVIEW_INTERVAL_BY_DEPARTMENT`、`REVIEW_TOPK_CHILDREN`、`REVIEW_TOP_PARENTS`、`REVIEW_MIN_RRF`、`REASONABLENESS_WEB_ENABLE`、`REASONABLENESS_WEB_SIM_THRESHOLD`、`REASONABLENESS_WEB_TIMEOUT_SECONDS`、`REASONABLENESS_WEB_PROXY`、`REASONABLENESS_WEB_CACHE_FILE`、`REASONABLENESS_WEB_MAX_ENTITIES`、`REASONABLENESS_GRADE_GOOD`、`REASONABLENESS_GRADE_FAIR`。
+
+> S4 改为 RRF 后，`REVIEW_SCORE_SAMPLES / REVIEW_SCORE_CONCURRENCY / REVIEW_SCORE_PREFILTER / REVIEW_SCORE_BATCH` 不再参与评分；过滤用 `REVIEW_MIN_RRF`，`REVIEW_MIN_SCORE(_FALLBACK)` 不再用于 S4。
 
 ## 测试
 

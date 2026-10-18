@@ -2,9 +2,11 @@ import time
 
 from sqlalchemy import select
 
+from app.core.config import Settings
 from app.modules.documents.models import ClinicalDocument
 from app.modules.identity.models import User
 from app.modules.patients.models import Encounter
+from app.modules.reasonableness import service
 
 
 def _seed_document(environment, *, text, revision=2):
@@ -66,3 +68,69 @@ def test_scheduler_reviews_due_documents(environment):
     _seed_document(environment, text="诊断：脑积水。")
     reviewed = scheduler.tick(force=True)
     assert reviewed >= 1
+
+
+def _review_settings():
+    return Settings(reasonableness_web_enable=True, text_model_provider="disabled", review_min_rrf=0.12)
+
+
+def _local_guideline():
+    return [{
+        "parent_chunk_id": "p-local", "doc_id": "guide", "heading_path": "脑出血",
+        "parent_content": "脑出血诊疗指南", "matched_child_ids": [], "matched_child_texts": [],
+        "queries": ["脑出血"], "score": 0.9, "rank_by_query": {"脑出血": 0},
+    }]
+
+
+def test_review_uses_web_crawler_when_local_guidelines_empty(client, environment, monkeypatch):
+    document_id = _seed_document(environment, text="诊断：脑出血。患者诉头痛3小时。")
+    monkeypatch.setattr(service, "get_settings", _review_settings)
+    monkeypatch.setattr(service.retrieval, "retrieve", lambda *args, **kwargs: [])
+
+    class _Dict:
+        def search_entity_descriptions(self, names):
+            return {"脑出血": "脑出血是颅内出血。"}
+
+    def _no_embed(texts):
+        raise RuntimeError("no embedder")
+
+    monkeypatch.setattr(service.web_search, "dictionary", lambda: _Dict())
+    monkeypatch.setattr(service.knowledge, "embed", _no_embed)
+
+    result = client.post(f"/api/documents/{document_id}/reasonableness").json()
+    assert result["guidelines"]
+    assert result["guidelines"][0]["doc_id"] == "web:a-hospital.com"
+    assert result["guidelines"][0]["parent_chunk_id"] == "web:脑出血"
+    assert "web_unavailable" not in (result["degrade_reason"] or "")
+    assert "no_evidence" not in (result["degrade_reason"] or "")
+
+
+def test_review_reports_web_unavailable_when_crawler_empty(client, environment, monkeypatch):
+    document_id = _seed_document(environment, text="诊断：脑出血。")
+    monkeypatch.setattr(service, "get_settings", _review_settings)
+    monkeypatch.setattr(service.retrieval, "retrieve", lambda *args, **kwargs: [])
+
+    class _Dict:
+        def search_entity_descriptions(self, names):
+            return {}
+
+    monkeypatch.setattr(service.web_search, "dictionary", lambda: _Dict())
+    result = client.post(f"/api/documents/{document_id}/reasonableness").json()
+    assert result["no_evidence"] is True
+    assert "web_unavailable" in result["degrade_reason"]
+    assert "no_evidence" in result["degrade_reason"]
+    assert any(item["code"] == "no_guideline_evidence" for item in result["findings"])
+
+
+def test_review_does_not_crawl_when_local_guidelines_exist(client, environment, monkeypatch):
+    document_id = _seed_document(environment, text="诊断：脑出血。")
+    monkeypatch.setattr(service, "get_settings", _review_settings)
+    monkeypatch.setattr(service.retrieval, "retrieve", lambda *args, **kwargs: _local_guideline())
+
+    def _unexpected():
+        raise AssertionError("本地指南命中时不应抓取网络")
+
+    monkeypatch.setattr(service.web_search, "dictionary", _unexpected)
+    result = client.post(f"/api/documents/{document_id}/reasonableness").json()
+    assert result["guidelines"][0]["parent_chunk_id"] == "p-local"
+    assert all(item["doc_id"] != "web:a-hospital.com" for item in result["guidelines"])

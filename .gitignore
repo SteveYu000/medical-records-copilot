@@ -5,6 +5,8 @@ __pycache__/
 .ruff_cache/
 *.egg-info/
 .env
+.env.local
+.env.*.local
 data/
 work/
 node_modules/

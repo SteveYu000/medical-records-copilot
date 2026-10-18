@@ -59,6 +59,7 @@ class ReviewRunView(BaseModel):
     factor_scores: list = Field(default_factory=list)
     degraded: bool
     degrade_reason: str | None = None
+    no_evidence: bool = False
     model_id: str | None = None
     scored_at: float
     terms: list[TermView] = Field(default_factory=list)

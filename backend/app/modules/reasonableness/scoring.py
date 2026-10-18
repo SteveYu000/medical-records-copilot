@@ -1,76 +1,17 @@
-"""S4 · 父块相关度评分（0–1）。
+"""S4 · 父块相关度评分：RRF（Reciprocal Rank Fusion）。
 
-流程：
-1. 粗筛：按 RAG 稠密相似度（若有 `score`）或启发式，把候选从 N 降到 M（`review_score_prefilter`）。
-2. 分批：每批 B 块（`review_score_batch`）一次交给模型整批打分。
-3. 采样：每批用多个固定种子各评一次，聚合（去极值均值 + 多数标签 + 方差过大标 low_confidence）。
-4. 兜底：某批模型调用失败 → 该批逐块评分；再失败 → 确定性启发式。无模型时全程启发式。
-5. 聚合后按 relevance 降序返回（上层取 top-k）。
+把每个「病名 query」的检索结果看作一个有序列表，按名次融合：
+
+    rrf(parent) = Σ_q 1 / (k + rank_q(parent) + 1)
+
+- 只依赖名次，不依赖各检索器的分数尺度，天然适合融合多 query / 多检索器。
+- `relevance` 归一化到 0–1（相对理论最大值）用于展示；
+- `relevance_label` 按融合后的名次给出（前 1/3 高度相关，其次部分相关，其余不相关）。
 """
 
 from __future__ import annotations
 
-import logging
-import statistics
-from concurrent.futures import ThreadPoolExecutor
-
-from app.core.config import get_settings
-from app.modules.reasonableness import prompts, text_ai
-
-logger = logging.getLogger(__name__)
-
-_LABELS = {"高度相关", "部分相关", "不相关"}
-
-SCORE_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "total": {"type": "number"},
-        "reason": {"type": "string"},
-        "label": {"type": "string", "enum": ["高度相关", "部分相关", "不相关"]},
-    },
-    "required": ["total", "reason", "label"],
-    "additionalProperties": False,
-}
-
-BATCH_SCORE_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "scores": {
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "index": {"type": "integer"},
-                    "total": {"type": "number"},
-                    "reason": {"type": "string"},
-                    "label": {"type": "string", "enum": ["高度相关", "部分相关", "不相关"]},
-                },
-                "required": ["index", "total"],
-                "additionalProperties": False,
-            },
-        }
-    },
-    "required": ["scores"],
-    "additionalProperties": False,
-}
-
-_ACTION_WORDS = ("诊断", "治疗", "检查", "处理", "手术", "用药", "指南", "规范", "推荐", "证据")
-
-
-def heuristic_score(question: str, parent_content: str, heading_path: str | None) -> float:
-    """无模型时的确定性相关度（0–1）。"""
-    score = 0.0
-    terms = [t for t in question.replace("；", ",").split(",") if t.strip()]
-    text = parent_content or ""
-    heading = heading_path or ""
-    if any(t and t in text for t in terms):
-        score += 0.4
-    if any(t and t in heading for t in terms):
-        score += 0.2
-    score += 0.05 * sum(1 for word in _ACTION_WORDS if word in text)
-    if len(text) >= 120:
-        score += 0.1
-    return round(min(1.0, score), 3)
+RRF_K = 60
 
 
 def _label(score: float) -> str:
@@ -81,102 +22,48 @@ def _label(score: float) -> str:
     return "不相关"
 
 
-def _score_once(question: str, parent: dict, seed: int) -> tuple[float, str]:
-    raw = text_ai.structured(prompts.P4_SCORE, prompts.score_user(question, parent.get("parent_content", "")),
-                             SCORE_SCHEMA, name="guideline_relevance", seed=seed)
-    total = max(0.0, min(1.0, float(raw.get("total", 0))))
-    label = raw.get("label") if raw.get("label") in _LABELS else _label(total)
-    return total, label
+def _label_by_rank(position: int, total: int) -> str:
+    if total <= 0:
+        return "不相关"
+    ratio = (position + 1) / total
+    if ratio <= 0.4:
+        return "高度相关"
+    if ratio <= 0.8:
+        return "部分相关"
+    return "不相关"
 
 
-def _score_batch(question: str, blocks: list[str], seed: int) -> list[tuple[float, str]]:
-    raw = text_ai.structured(prompts.P4_SCORE_BATCH, prompts.score_batch_user(question, blocks),
-                             BATCH_SCORE_SCHEMA, name="guideline_relevance_batch", seed=seed)
-    by_index: dict[int, tuple[float, str]] = {}
-    for item in raw.get("scores", []):
-        index = item.get("index")
-        if isinstance(index, int):
-            total = max(0.0, min(1.0, float(item.get("total", 0))))
-            label = item.get("label") if item.get("label") in _LABELS else _label(total)
-            by_index[index] = (total, label)
-    out: list[tuple[float, str]] = []
-    for index, content in enumerate(blocks):
-        if index in by_index:
-            out.append(by_index[index])
-        else:  # 该块模型漏答 → 启发式兜底
-            base = heuristic_score(question, content, None)
-            out.append((base, _label(base)))
-    return out
+def relabel_by_position(items: list[dict]) -> list[dict]:
+    """按最终展示列表的名次重新标注相关度（过滤/截断后调用）。"""
+    total = len(items)
+    for position, item in enumerate(items):
+        item["relevance_label"] = _label_by_rank(position, total)
+    return items
 
 
-def _aggregate(scores: list[float], labels: list[str]) -> tuple[float, str, bool]:
-    ordered = sorted(scores)
-    trimmed = ordered[1:-1] if len(ordered) >= 3 else ordered
-    relevance = round(statistics.fmean(trimmed), 3) if trimmed else 0.0
-    label = max(set(labels), key=labels.count) if labels else _label(relevance)
-    low_confidence = len(scores) >= 3 and statistics.pstdev(scores) > 0.25
-    return relevance, label, low_confidence
-
-
-def _coarse_sort_key(parent: dict) -> float:
-    dense = parent.get("score")
-    if isinstance(dense, (int, float)):
-        return float(dense)
-    return heuristic_score("", parent.get("parent_content", ""), parent.get("heading_path"))
-
-
-def score_parents(parents: list[dict], question: str, samples: int, concurrency: int) -> list[dict]:
-    """粗筛 → 分批 → 多种子 → 聚合；按 relevance 降序返回。"""
+def rrf_score_parents(parents: list[dict], k: int = RRF_K, top: int | None = None) -> list[dict]:
+    """按 RRF 融合多个 query 的父子块检索结果，按融合分降序返回（可按 top 截断后再定标签）。"""
     if not parents:
         return []
-    settings = get_settings()
-    seeds = [101, 202, 303, 404, 505, 606, 707, 808, 909][:samples] or [101]
-    use_model = text_ai.available()
-
-    candidates = sorted(parents, key=_coarse_sort_key, reverse=True)[: settings.review_score_prefilter]
-    batch_size = max(1, settings.review_score_batch)
-    batches = [candidates[i:i + batch_size] for i in range(0, len(candidates), batch_size)]
-
-    def evaluate_batch(batch: list[dict]) -> list[dict]:
-        scores: list[list[float]] = [[] for _ in batch]
-        labels: list[list[str]] = [[] for _ in batch]
-        if use_model:
-            for seed in seeds:
-                try:
-                    pairs = _score_batch(question, [b.get("parent_content", "") for b in batch], seed)
-                except Exception as exc:  # noqa: BLE001 - 该批失败 → 回退逐块
-                    logger.warning("批量评分失败（seed=%s，%d 块）：%s", seed, len(batch), type(exc).__name__)
-                    pairs = [_per_block_score(question, b, seed) for b in batch]
-                for index, (total, label) in enumerate(pairs):
-                    scores[index].append(total)
-                    if label:
-                        labels[index].append(label)
-        out: list[dict] = []
-        for index, parent in enumerate(batch):
-            if scores[index]:
-                relevance, label, low_confidence = _aggregate(scores[index], labels[index])
-            else:
-                base = heuristic_score(question, parent.get("parent_content", ""), parent.get("heading_path"))
-                relevance, label, low_confidence = base, _label(base), True
-                scores[index] = [base]
-            out.append({**parent, "relevance": relevance, "relevance_label": label,
-                        "scores": [round(s, 4) for s in scores[index]], "seeds": seeds,
-                        "low_confidence": low_confidence})
-        return out
+    queries = {query for parent in parents for query in (parent.get("rank_by_query") or {})}
+    max_possible = (len(queries) / (k + 1)) if queries else 0.0
 
     scored: list[dict] = []
-    workers = max(1, min(concurrency, len(batches)))
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        for part in pool.map(evaluate_batch, batches):
-            scored.extend(part)
-    scored.sort(key=lambda p: (-p["relevance"], p["parent_chunk_id"]))
+    for parent in parents:
+        ranks = parent.get("rank_by_query") or {}
+        contributions = [1.0 / (k + int(rank) + 1) for rank in ranks.values()]
+        raw = sum(contributions)
+        relevance = round(min(1.0, raw / max_possible), 4) if max_possible else 0.0
+        scored.append({**parent, "_rrf": raw, "relevance": relevance,
+                       "scores": [round(value, 5) for value in contributions]})
+
+    scored.sort(key=lambda item: (-item["_rrf"], item["parent_chunk_id"]))
+    if top is not None:
+        scored = scored[:top]
+    total = len(scored)
+    for position, parent in enumerate(scored):
+        parent["relevance_label"] = _label_by_rank(position, total)
+        parent["seeds"] = []
+        parent["low_confidence"] = False
+        parent.pop("_rrf", None)
     return scored
-
-
-def _per_block_score(question: str, parent: dict, seed: int) -> tuple[float, str]:
-    try:
-        return _score_once(question, parent, seed)
-    except Exception as exc:  # noqa: BLE001 - 单块失败 → 启发式
-        logger.warning("单块评分失败（seed=%s）：%s", seed, type(exc).__name__)
-        base = heuristic_score(question, parent.get("parent_content", ""), parent.get("heading_path"))
-        return base, _label(base)

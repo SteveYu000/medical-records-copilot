@@ -3,7 +3,7 @@
 - S1 病历整合：既往 + 本次 → 统一事实集
 - S2 病名拆分：JSON 标准术语 + 原文 span
 - S3 RAG 父子块检索：子块命中（高亮）+ 父块回溯
-- S4 父块相关度并发评分（同模型 3 个随机种子 → 聚合）
+- S4 父块相关度评分：RRF（跨病名/检索器名次融合）
 - S5 Top-5 父块融入审查模板
 - S6 审查输出：分级提示 + 合理度评分
 
@@ -283,19 +283,20 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
     query = "；".join(dict.fromkeys(query_terms)) or current_text[:120]
     if query_terms:
         try:
-            # 一级：本地指南 RAG，按向量相似度阈值过滤；**全部低于阈值**时进入二级：网络爬虫检索。
-            parents = retrieval.retrieve(query_terms, settings.review_topk_children,
-                                         min_score=settings.review_min_score)
-            if parents:
-                guidelines = scoring.score_parents(parents, query, settings.review_score_samples,
-                                                   settings.review_score_concurrency)[:settings.review_top_parents]
-            elif settings.reasonableness_web_enable:
-                guidelines = _web_guidelines(query_terms, query)
+            # 一级：本地指南 RAG 召回 → RRF 融合 → **按 RRF 相关度阈值过滤**；
+            # 全部低于阈值时进入二级：网络爬虫检索；仍无 → 「不知道」。
+            parents = retrieval.retrieve(query_terms, settings.review_topk_children)
+            scored = scoring.rrf_score_parents(parents) if parents else []
+            guidelines = scoring.relabel_by_position(
+                [item for item in scored if item["relevance"] >= settings.review_min_rrf
+                 ][:settings.review_top_parents])
+            if not guidelines:
+                if settings.reasonableness_web_enable:
+                    guidelines = _web_guidelines(query_terms, query)
+                    if not guidelines:
+                        reasons.append("web_unavailable")
                 if not guidelines:
-                    reasons.append("web_unavailable")
                     no_evidence = True
-            else:
-                no_evidence = True
         except retrieval.RetrievalUnavailable:
             reasons.append("retrieval_unavailable")
 
@@ -303,7 +304,7 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
     if no_evidence:
         reasons.append("no_evidence")
         findings.append({"code": "no_guideline_evidence", "severity": "yellow", "factor": "fact_support",
-                         "message": f"未检索到相似度不低于 {settings.review_min_score} 的指南依据，无法据指南给出结论（不知道）。",
+                         "message": f"未检索到 RRF 相关度不低于 {settings.review_min_rrf} 的指南依据，无法据指南给出结论（不知道）。",
                          "suggestion": "请补充更明确的诊断/检查信息，或人工查阅指南。",
                          "evidence": [], "location": None, "highlight_start": None, "highlight_end": None})
     factors, total_score, grade = _factor_scores(findings)

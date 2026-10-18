@@ -8,8 +8,10 @@ import PaperEditor from './workstation/PaperEditor.vue'
 import ReasonablenessPanel from './workstation/ReasonablenessPanel.vue'
 import RoundWorkbench from './workstation/RoundWorkbench.vue'
 import InpatientManagement from './workstation/InpatientManagement.vue'
+import SystemAdmin from './workstation/SystemAdmin.vue'
 
 const workspace = useWorkspace()
+const debugAdminHint = import.meta.env.DEV ? (import.meta.env.VITE_DEBUG_ADMIN_HINT ?? '') : ''
 const { ready, user, username, password, config, message, query, patients, total, offset, patient,
   rounds, currentRound, locked, phase, dirty, authBusy, busy, documentDirty, perform } = workspace
 const workbench = ref<InstanceType<typeof RoundWorkbench>>()
@@ -18,7 +20,7 @@ const centerDirty = ref(false)
 const centerBusy = ref(false)
 const workbenchDirty = ref(false)
 const workbenchBusy = ref(false)
-const activePage = ref<'writing' | 'inpatients'>('writing')
+const activePage = ref<'writing' | 'inpatients' | 'admin'>('writing')
 const readerDocument = ref<ClinicalDocument | null>(null)
 const historyDocument = ref<ClinicalDocument | null>(null)
 const readerType = ref('rounds')
@@ -103,10 +105,10 @@ async function choosePatient(value: Encounter) {
   sessionStorage.setItem('neuronote-patient-' + user.value!.id, value.id)
   await loadReader()
 }
-async function choosePage(page: 'writing' | 'inpatients') {
+async function choosePage(page: 'writing' | 'inpatients' | 'admin') {
   if (activePage.value === page) return
   if (phase.value !== 'idle' || dirty.value) throw new Error('请先提交录音并保存转写修订后再切换页面')
-  if (page === 'inpatients') await saveEditors()
+  if (page !== 'writing') await saveEditors()
   activePage.value = page
 }
 async function openInpatient(value: Encounter) {
@@ -228,20 +230,23 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
 </script>
 
 <template>
-  <a class="skip-link" :href="activePage === 'writing' ? '#round-input' : '#inpatient-query'">{{ activePage === 'writing' ? '跳至助手录入区' : '跳至患者检索区' }}</a>
+  <a class="skip-link" :href="activePage === 'writing' ? '#round-input' : activePage === 'inpatients' ? '#inpatient-query' : '#admin-title'">{{ activePage === 'writing' ? '跳至助手录入区' : activePage === 'inpatients' ? '跳至患者检索区' : '跳至管理员信息' }}</a>
   <header class="emr-header"><div class="emr-name"><Icon name="files" /><strong>住院电子病历工作站</strong><span class="simulation">本地测试环境 · 院内接口待接入</span></div>
     <div class="header-actions"><button @click="openInfo('connection')">接入状态</button><button @click="openInfo('about')">产品说明</button>
       <button v-if="user" class="doctor-name" @click="openReauth">{{ user.name }} / {{ user.department }}</button></div>
   </header>
-  <div class="emr-ribbon"><nav class="emr-tabs" aria-label="工作站导航"><span>系统</span>
+  <div class="emr-ribbon"><nav class="emr-tabs" aria-label="工作站导航">
       <button :class="{ active: activePage === 'inpatients' }" :aria-current="activePage === 'inpatients' ? 'page' : undefined" :disabled="!user || contextLocked" @click="perform(() => choosePage('inpatients'))">住院管理</button>
-      <button :class="{ active: activePage === 'writing' }" :aria-current="activePage === 'writing' ? 'page' : undefined" :disabled="!user || contextLocked" @click="perform(() => choosePage('writing'))">病历书写</button></nav>
+      <button :class="{ active: activePage === 'writing' }" :aria-current="activePage === 'writing' ? 'page' : undefined" :disabled="!user || contextLocked" @click="perform(() => choosePage('writing'))">病历书写</button>
+      <button v-if="user?.role === 'admin'" :class="{ active: activePage === 'admin' }" :aria-current="activePage === 'admin' ? 'page' : undefined" :disabled="!user || contextLocked" @click="perform(() => choosePage('admin'))">系统管理员界面</button></nav>
     <div v-if="activePage === 'writing'" class="emr-tools"><div><button id="save-demo" :disabled="!workbench || busy || centerBusy || workbenchBusy || phase !== 'idle'" @click="perform(saveWorkspace)"><Icon name="check" />保存草稿</button>
       <button id="print-paper" :disabled="!patient || busy" @click="printDocument"><Icon name="files" />打印文书</button></div>
       <div class="format-tools"><span>宋体</span><span>正文</span><b>B</b><i>I</i><u>U</u><span>段落</span></div>
       <span class="ribbon-note">原文保留，助手草稿单独核对</span></div>
-    <div v-else class="emr-tools inpatient-tools"><span>住院患者列表</span><span class="ribbon-note">选择患者进入病历书写</span></div>
+    <div v-else-if="activePage === 'inpatients'" class="emr-tools inpatient-tools"><span>住院患者列表</span><span class="ribbon-note">选择患者进入病历书写</span></div>
+    <div v-else class="emr-tools"><span>系统管理员</span><span class="ribbon-note">账号与系统运行状态</span></div>
   </div>
+  <SystemAdmin v-if="user && activePage === 'admin'" :user="user" :connection="connection" :config="config" />
   <InpatientManagement v-if="user && activePage === 'inpatients'" :selected-id="patient?.id" :locked="contextLocked"
     @open-patient="perform(() => openInpatient($event))" />
   <div v-show="activePage === 'writing'" id="clinical-layout" class="clinical-layout" :class="{ 'dock-wide': dockWide, 'dock-collapsed': dockCollapsed }">
@@ -332,6 +337,7 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
       <label>密码<input v-model="password" type="password" autocomplete="current-password" required :disabled="authBusy"></label>
       <button class="button button-primary" :disabled="authBusy">{{ authBusy ? '正在登录' : '登录' }}</button></form>
     <p v-if="config?.asr_provider === 'demo'" class="input-footnote">测试账号 doctor · 密码 demo-change-me</p>
+ <p v-if="debugAdminHint" class="input-footnote">调试模式 · {{ debugAdminHint }}</p>
     <p v-if="message" role="alert">{{ message }}</p>
   </section></div>
   <dialog ref="reauthDialog" class="info-dialog" @close="reauthOpen = false">

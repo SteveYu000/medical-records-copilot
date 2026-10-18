@@ -66,8 +66,9 @@ class Settings(BaseSettings):
     review_score_prefilter: int = 15  # 粗筛后参与评分的父块数 M（N→M）
     review_score_batch: int = 10  # 每批评分的父块数（整批一次打分）
     review_guideline_cache_ttl_seconds: int = 300
-    review_min_score: float = 0.68  # 指南检索相似度阈值（cosine；bge-m3 相关≈0.7+，无关≈0.5）
+    review_min_score: float = 0.68  # 稠密相似度预筛阈值（cosine；当前 S4 过滤改用 RRF）
     review_min_score_fallback: float = 0.62  # 一段全低于阈值时的二段阈值（HyKGE 二段检索）
+    review_min_rrf: float = 0.12  # RRF 相关度阈值（0–1）；低于该值的父块被过滤
     # 二级检索（网络爬虫，移植 HyKGE search_web）：本地指南 RAG 无依据时，抓 A+医学百科实体摘要
     reasonableness_web_enable: bool = False
     reasonableness_web_sim_threshold: float = 0.2  # 查询—摘要 相似度阈值（HyKGE WEB_Filter_SIM_THRESHOLD）
@@ -125,6 +126,8 @@ class Settings(BaseSettings):
             raise ValueError("Invalid reasonableness grade thresholds")
         if not 0 <= self.review_min_score_fallback <= self.review_min_score <= 1:
             raise ValueError("Invalid review similarity thresholds (0<=fallback<=min<=1)")
+        if not 0 <= self.review_min_rrf <= 1:
+            raise ValueError("Invalid review_min_rrf (0<=rrf<=1)")
         if not 0 <= self.reasonableness_web_sim_threshold <= 1:
             raise ValueError("Invalid reasonableness_web_sim_threshold (0..1)")
         if self.reasonableness_web_proxy and not self.reasonableness_web_proxy.startswith(("http://", "https://")):

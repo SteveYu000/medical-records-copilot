@@ -41,9 +41,15 @@ def retrieve(queries: list[str], topk: int, doc: str | None = None, min_score: f
                     "matched_child_texts": [],
                     "queries": [],
                     "score": 0.0,
+                    "rank_by_query": {},
                 }
                 parents[parent_id] = entry
             entry["score"] = max(entry["score"], hit.get("score") or 0.0)
+            rank = hit.get("rank")
+            if isinstance(rank, int):
+                best = entry["rank_by_query"].get(query)
+                if best is None or rank < best:
+                    entry["rank_by_query"][query] = rank
             child_id = hit.get("chunk_id")
             if child_id and child_id not in entry["matched_child_ids"]:
                 entry["matched_child_ids"].append(child_id)
