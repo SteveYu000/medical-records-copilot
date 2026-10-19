@@ -1,4 +1,3 @@
-import json
 import struct
 import subprocess
 import wave
@@ -27,10 +26,15 @@ def ogg_crc(data: bytes):
 
 
 def validate_ogg(path):
-    """Reject truncated streams, missing pages, multiple tracks, and missing EOS."""
+    """Reject truncated streams, missing pages, multiple tracks, and missing EOS.
+
+    Returns the Opus channel count so callers do not need ffprobe just to
+    validate a mono recording.
+    """
     serial = None
     count = 0
     ended = False
+    channels = None
     with path.open("rb") as handle:
         while header := handle.read(27):
             if ended or len(header) != 27 or header[:5] != b"OggS\x00":
@@ -47,10 +51,13 @@ def validate_ogg(path):
                 raise ValueError("Ogg 音频页缺失或顺序错误")
             if count == 0 and (not flags & 2 or not payload.startswith(b"OpusHead")):
                 raise ValueError("只接受完整的 Ogg/Opus 音频")
+            if count == 0:
+                channels = payload[9] if len(payload) >= 10 else None
             serial, ended = page_serial, bool(flags & 4)
             count += 1
     if count < 3 or not ended:
         raise ValueError("音频缺少结束页，请恢复上传或重新录音")
+    return channels
 
 
 def run_media(arguments, timeout=300):
@@ -70,12 +77,8 @@ def remux_for_playback(source, destination):
 
 def decode_and_validate(source, destination, declared_ms):
     config = get_settings()
-    validate_ogg(source)
-    result = run_media([config.ffprobe_bin, "-v", "error", "-show_streams", "-show_format",
-                        "-of", "json", str(source)])
-    info = json.loads(result.stdout)
-    streams = info["streams"]
-    if len(streams) != 1 or streams[0].get("codec_name") != "opus" or streams[0].get("channels") != 1:
+    channels = validate_ogg(source)
+    if channels != 1:
         raise ValueError("音频必须是单声道 Opus")
     run_media([config.ffmpeg_bin, "-nostdin", "-v", "error", "-xerror", "-i", str(source),
                "-map", "0:a:0", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", "-y", str(destination)])
