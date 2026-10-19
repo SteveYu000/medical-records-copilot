@@ -111,6 +111,9 @@ def guidelines_for_encounter(db, user, encounter_id: str, topk: int = 5) -> dict
         .order_by(ClinicalFact.created_at)
     ).all()
     statements = [fact.statement.strip() for fact in facts if fact.statement and fact.statement.strip()]
+    # Skip document headings and metadata; otherwise they dominate the query prefix
+    # and retrieve generic writing-format guidance instead of clinical content.
+    statements = [statement for statement in statements if not statement.startswith(("#", "**"))]
     query = "；".join(dict.fromkeys(statements))[:200]
     if not query:
         return {"query": "", "model": None, "count": 0, "results": [], "cached": False}

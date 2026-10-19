@@ -11,6 +11,8 @@ const paths: Record<string, string> = {
   bookmark: 'm19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z',
   'file-plus': 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M12 12v6 M9 15h6',
   search: 'M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16 M17 17l5 5',
+  'chevron-up': 'm6 15 6-6 6 6',
+  'chevron-down': 'm6 9 6 6 6-6',
 }
 </script>
 <template><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths[name] ?? paths.files" /></svg></template>

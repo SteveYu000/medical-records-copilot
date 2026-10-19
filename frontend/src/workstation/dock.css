@@ -32,3 +32,59 @@ body{background:#edf1f6;font-size:16px}button{font-size:14px}.emr-header{height:
 @media (max-width: 950px) {
   .dock-write, .dock-review { flex: 1 0 auto; overflow: visible; }
 }
+
+/* Collapsible brand / patient shutter: a compact bar frees vertical room for the assistant. */
+.dock-heading,
+.workspace-context,
+.brand img {
+  transition: min-height .22s ease, padding .22s ease, max-height .22s ease,
+              opacity .18s ease, width .22s ease, height .22s ease;
+}
+.workspace-context {
+  max-height: 420px;
+  overflow: hidden;
+}
+.dock-context-summary {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: #5e7392;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.assistant-dock.context-collapsed .dock-heading {
+  min-height: 58px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+  gap: 9px;
+}
+.assistant-dock.context-collapsed .brand img {
+  width: 46px;
+  height: 31px;
+}
+.assistant-dock.context-collapsed .dock-heading h1 {
+  font-size: 15px;
+  line-height: 1.4;
+}
+.assistant-dock.context-collapsed .dock-window-controls {
+  align-self: center;
+}
+.assistant-dock.context-collapsed .workspace-context {
+  max-height: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  opacity: 0;
+  border-bottom: 0;
+}
+@media (max-width: 1200px) {
+  .assistant-dock.context-collapsed .brand img { width: 44px; height: 29px; }
+}
+@media (max-width: 950px) {
+  .assistant-dock.context-collapsed .dock-heading { min-height: 56px; padding: 9px 22px; }
+}
+@media (max-width: 600px) {
+  .assistant-dock.context-collapsed .dock-heading { min-height: 54px; padding: 8px 15px; }
+  .assistant-dock.context-collapsed .brand img { width: 42px; height: 28px; }
+  .assistant-dock.context-collapsed .dock-heading h1 { font-size: 14px; }
+}

@@ -28,6 +28,7 @@ const preview = ref<DocumentConfirmation | null>(null)
 const dockTab = ref<'write' | 'review'>('write')
 const dockCollapsed = ref(sessionStorage.getItem('neuronote-dock-collapsed') === 'true')
 const dockWide = ref(sessionStorage.getItem('neuronote-dock-wide') === 'true')
+const contextCollapsed = ref(sessionStorage.getItem('neuronote-context-collapsed') === 'true')
 const fontSize = ref(sessionStorage.getItem('neuronote-font') ?? '15')
 const infoDialog = ref<HTMLDialogElement>()
 const infoType = ref('about')
@@ -201,6 +202,10 @@ function toggleWidth() {
   dockWide.value = !dockWide.value
   sessionStorage.setItem('neuronote-dock-wide', String(dockWide.value))
 }
+function toggleContext() {
+  contextCollapsed.value = !contextCollapsed.value
+  sessionStorage.setItem('neuronote-context-collapsed', String(contextCollapsed.value))
+}
 function saveShortcut(event: KeyboardEvent) {
   if (activePage.value !== 'writing') return
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
@@ -295,14 +300,17 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
       </article></div>
       <footer class="emr-status"><span>{{ message || '本地服务已接入，尚未连接医院 HIS / EMR' }}</span><span>文书阅读区 · 100%</span></footer>
     </main>
-    <aside id="workspace-dialog" class="assistant-dock" :hidden="dockCollapsed" aria-labelledby="workspace-title">
+    <aside id="workspace-dialog" class="assistant-dock" :class="{ 'context-collapsed': contextCollapsed }" :hidden="dockCollapsed" aria-labelledby="workspace-title">
       <div class="dock-heading"><button class="brand" aria-label="查看智写病历·神外明证品牌说明" @click="openInfo('about')">
         <img src="/brand.png" alt="智写病历·神外明证 NeuroNote Evidence 明证医工队"></button>
-        <div class="dock-heading-text"><h1 id="workspace-title">病历书写助手</h1><span>当前患者资料 · 服务器保存</span></div>
-        <div class="dock-window-controls"><button id="expand-dock" class="round-control" :aria-label="dockWide ? '恢复助手宽度' : '加宽助手'" @click="toggleWidth"><Icon name="layout" /></button>
+        <div class="dock-heading-text"><h1 id="workspace-title">病历书写助手</h1>
+          <span v-if="!contextCollapsed">当前患者资料 · 服务器保存</span>
+          <span v-else class="dock-context-summary">{{ patient ? patient.name + ' · ' + patient.bed + ' 床' : '登录后查看授权患者' }}</span></div>
+        <div class="dock-window-controls"><button id="toggle-patient-context" class="round-control" :aria-label="contextCollapsed ? '展开品牌与患者信息' : '收起品牌与患者信息'" :aria-expanded="!contextCollapsed" aria-controls="dock-patient-context" @click="toggleContext"><Icon :name="contextCollapsed ? 'chevron-down' : 'chevron-up'" /></button>
+          <button id="expand-dock" class="round-control" :aria-label="dockWide ? '恢复助手宽度' : '加宽助手'" @click="toggleWidth"><Icon name="layout" /></button>
           <button id="close-workspace" class="round-control" aria-label="收起助手" @click="toggleDock"><Icon name="x" /></button></div>
       </div>
-      <div class="workspace-context"><div><strong id="work-name">{{ patient?.name || '请选择患者' }}</strong>
+      <div id="dock-patient-context" class="workspace-context" :aria-hidden="contextCollapsed" :inert="contextCollapsed"><div><strong id="work-name">{{ patient?.name || '请选择患者' }}</strong>
         <span id="work-meta">{{ patient ? patient.sex + ' · ' + age(patient.birth_date) + ' · ' + patient.bed + ' 床 / ' + patient.department : '登录后查看授权患者' }}</span></div>
         <div id="work-ids" class="context-ids">{{ patient ? patient.hospital_no + ' · 就诊 ' + patient.id.slice(0, 8) : '患者上下文未绑定' }}</div>
         <div class="context-label">{{ patient ? '当前患者已绑定' : '等待患者上下文' }}<span>本地测试环境</span></div>

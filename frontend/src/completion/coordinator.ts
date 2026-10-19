@@ -1,6 +1,8 @@
 import { cancelCompletion, candidateStreamRequest, continuationRequest } from './client'
 import type { Candidate, CompletionResult, Context, RequestContext } from './types'
 
+export const COMPLETION_DEADLINE_MS = 8000
+
 interface Callbacks {
   context: () => Omit<Context, 'editor_session_id' | 'input_seq' | 'local_version'> | null;
   candidates: (result: CompletionResult | null, ranked: boolean) => void;
@@ -19,7 +21,8 @@ export class CompletionCoordinator {
   private controllers = new Map<string, AbortController>()
   private lastResult = false
   private disposed = false
-  constructor(private documentId: string, private callbacks: Callbacks, private deadlineMs = 3000) {}
+  constructor(private documentId: string, private callbacks: Callbacks,
+    private deadlineMs = COMPLETION_DEADLINE_MS) {}
 
   context(): Context | null {
     const value = this.callbacks.context()
@@ -60,7 +63,7 @@ export class CompletionCoordinator {
   compositionEnd() { this.composing = false; this.changed(false) }
   dispose() { this.cancel(); this.disposed = true }
 
-  private body(context: Context, budget = 3000): RequestContext {
+  private body(context: Context, budget = COMPLETION_DEADLINE_MS): RequestContext {
     return { ...context, request_id: crypto.randomUUID(), remaining_budget_ms: Math.max(1, Math.floor(budget)) }
   }
   private controller(body: RequestContext) {
@@ -105,7 +108,7 @@ export class CompletionCoordinator {
       this.callbacks.ghost(result.text ? result : null)
       this.callbacks.status(result.text ? 'Tab 接受续写；Esc 关闭。接受后仍需医生核对。'
         : ({ busy: '续写服务繁忙，请继续编辑', timeout: '续写服务等待超时，请继续编辑',
-          unavailable: '文本模型不可用或输出格式无效，请检查后端配置', empty: '模型暂未给出合适的续写' }[result.status] ?? '没有续写建议'))
+          unavailable: '文本模型不可用或输出格式无效，请检查后端配置', empty: '模型生成续写完毕' }[result.status] ?? '没有续写建议'))
     } catch (error) {
       if (this.matches(context) && !controller.signal.aborted) this.callbacks.error(error as Error)
     } finally { this.controllers.delete(body.request_id) }

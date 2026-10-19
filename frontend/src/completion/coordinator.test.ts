@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { CompletionCoordinator } from './coordinator'
+import { COMPLETION_DEADLINE_MS, CompletionCoordinator } from './coordinator'
 import { cancelCompletion, candidateStreamRequest, continuationRequest } from './client'
 import type { CompletionResult, RequestContext } from './types'
 
@@ -18,22 +18,22 @@ describe('completion input lifecycle', () => {
   })
   afterEach(() => { coordinator?.dispose(); vi.useRealTimers(); vi.clearAllMocks() })
 
-  it('calls the model once and displays candidates within the three second budget', async () => {
+  it('calls the model once and displays candidates within the completion budget', async () => {
     const handlers = callbacks(); coordinator = new CompletionCoordinator('document', handlers)
     coordinator.changed()
     await vi.advanceTimersByTimeAsync(150)
     expect(handlers.candidates).toHaveBeenCalledWith(expect.objectContaining({ status: 'ready' }), true)
     const request = vi.mocked(candidateStreamRequest).mock.calls[0]![1]
-    expect(request.remaining_budget_ms).toBe(2850)
+    expect(request.remaining_budget_ms).toBe(COMPLETION_DEADLINE_MS - 150)
     expect(candidateStreamRequest).toHaveBeenCalledTimes(1)
   })
 
-  it('ignores a response delivered after the three second deadline', async () => {
+  it('ignores a response delivered after the completion deadline', async () => {
     vi.mocked(candidateStreamRequest).mockImplementation((_doc, body) => new Promise(resolve => {
-      setTimeout(() => resolve({ ...result(body), candidates: [{ id: 'term', text: '神志清楚', replace_chars: 1, mutual_group: null, fact_ids: [] }] }), 3000)
+      setTimeout(() => resolve({ ...result(body), candidates: [{ id: 'term', text: '神志清楚', replace_chars: 1, mutual_group: null, fact_ids: [] }] }), COMPLETION_DEADLINE_MS)
     }))
     const handlers = callbacks(); coordinator = new CompletionCoordinator('document', handlers)
-    coordinator.changed(); await vi.advanceTimersByTimeAsync(3300)
+    coordinator.changed(); await vi.advanceTimersByTimeAsync(COMPLETION_DEADLINE_MS + 300)
     expect(handlers.candidates.mock.calls.filter(([value]) => value !== null)).toHaveLength(0)
     expect(candidateStreamRequest).toHaveBeenCalledTimes(1)
   })

@@ -27,7 +27,7 @@ class CompletionContext(BaseModel):
     document_sections: list[SectionContext] = Field(default_factory=list, max_length=6)
     # Compatibility only; completion neither reads nor depends on the term list.
     term_version: int | None = Field(default=None, ge=0, deprecated=True)
-    remaining_budget_ms: int = Field(default=3000, ge=1, le=3000)
+    remaining_budget_ms: int = Field(default=8000, ge=1, le=15000)
 
 
 class CancelInput(BaseModel):

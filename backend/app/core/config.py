@@ -120,7 +120,7 @@ class Settings(BaseSettings):
             raise ValueError("Invalid text_model_reasoning_effort")
         if not 4 <= self.text_model_timeout_seconds <= 600 or not 1 <= self.text_model_max_concurrency <= 64:
             raise ValueError("Invalid text model timeout or concurrency")
-        if not 1 <= self.completion_candidate_timeout_ms <= 3000:
+        if not 1 <= self.completion_candidate_timeout_ms <= 15000:
             raise ValueError("Invalid completion deadline")
         if not 1 <= self.completion_memory_min_accepts <= 100:
             raise ValueError("Invalid completion memory minimum accepts")
