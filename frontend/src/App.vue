@@ -23,6 +23,10 @@ const workbenchBusy = ref(false)
 const activePage = ref<'writing' | 'inpatients' | 'admin'>('writing')
 const readerDocument = ref<ClinicalDocument | null>(null)
 const historyDocument = ref<ClinicalDocument | null>(null)
+type HistoryItem = { admitted_at: string; department: string; document_type: string; document_label: string;
+  revision: number; confirmed_at: number; text: string }
+type HistoryBundle = { available: boolean; items: HistoryItem[]; text: string; truncated: boolean }
+const patientHistory = ref<HistoryBundle | null>(null)
 const readerType = ref('rounds')
 const preview = ref<DocumentConfirmation | null>(null)
 const dockTab = ref<'write' | 'review'>('write')
@@ -40,8 +44,16 @@ let toastTimer: ReturnType<typeof setTimeout> | undefined
 let readerGeneration = 0
 const typeNames: Record<string, string> = { rounds: '日常病程记录', admission: '入院记录', transfer: '转科记录', discharge: '出院记录' }
 const readerTitle = computed(() => typeNames[readerType.value] ?? '日常病程记录')
-const historyText = computed(() => historyDocument.value?.sections.map(s => s.title + '：' + (s.text || '［未记录］')).join('\n') ?? '')
-const historyTime = computed(() => historyDocument.value ? '保存于 ' + workspace.date(historyDocument.value.updated_at ?? 0) : '')
+const historyText = computed(() => patientHistory.value?.text
+  || historyDocument.value?.sections.map(s => s.title + '：' + (s.text || '［未记录］')).join('\n') || '')
+const historyTime = computed(() => {
+  const first = patientHistory.value?.items[0]
+  if (first) {
+    const when = first.admitted_at ? first.admitted_at.slice(0, 10) : workspace.date(first.confirmed_at)
+    return `最近一次：${when} · ${first.department} · ${first.document_label || typeNames[first.document_type] || first.document_type}`
+  }
+  return historyDocument.value ? '保存于 ' + workspace.date(historyDocument.value.updated_at ?? 0) : ''
+})
 const contextLocked = computed(() => locked.value || authBusy.value || centerBusy.value || workbenchBusy.value)
 watch([centerDirty, workbenchDirty], ([center, assistant]) => { documentDirty.value = center || assistant }, { flush: 'sync' })
 const date = (value: number) => new Date(value * 1000).toLocaleString('zh-CN')
@@ -55,7 +67,7 @@ function age(birth: string) {
 }
 async function loadReader() {
   const generation = ++readerGeneration
-  readerDocument.value = null; historyDocument.value = null
+  readerDocument.value = null; historyDocument.value = null; patientHistory.value = null
   if (!patient.value) return
   const encounterId = patient.value.id
   const type = readerType.value
@@ -71,13 +83,15 @@ async function loadReader() {
     .sort((a, b) => roundTime(b.round_id, b.updated_at) - roundTime(a.round_id, a.updated_at))[0]
   const draft = list.find(d => d.document_type === 'rounds' && d.round_id === currentRound.value?.id)
   const latest = type === 'rounds' ? (draft ?? history) : list.find(d => d.document_type === type)
-  const [loaded, previous] = await Promise.all([
+  const [loaded, previous, prior] = await Promise.all([
     latest ? api<ClinicalDocument>('/documents/' + latest.id) : Promise.resolve(null),
     history && history.id !== latest?.id ? api<ClinicalDocument>('/documents/' + history.id) : Promise.resolve(null),
+    api<HistoryBundle>('/encounters/' + encounterId + '/history?limit=3').catch(() => null),
   ])
   if (generation === readerGeneration && patient.value?.id === encounterId) {
     readerDocument.value = loaded
     historyDocument.value = history?.id === latest?.id ? loaded : previous
+    patientHistory.value = prior
   }
 }
 function onWorkbenchSaved(doc: ClinicalDocument) {
@@ -101,7 +115,7 @@ async function saveWorkspace() {
 async function choosePatient(value: Encounter) {
   if (phase.value !== 'idle' || dirty.value) throw new Error('请先停止并提交录音，保存转写修订后再切换患者')
   await saveEditors()
-  preview.value = null; readerDocument.value = null; historyDocument.value = null; readerGeneration++
+  preview.value = null; readerDocument.value = null; historyDocument.value = null; patientHistory.value = null; readerGeneration++
   await workspace.selectPatient(value)
   sessionStorage.setItem('neuronote-patient-' + user.value!.id, value.id)
   await loadReader()
@@ -154,7 +168,7 @@ async function logout() {
   await saveEditors()
   await workspace.logout()
   activePage.value = 'writing'
-  readerDocument.value = null; historyDocument.value = null; preview.value = null; reauthDialog.value?.close(); reauthOpen.value = false
+  readerDocument.value = null; historyDocument.value = null; patientHistory.value = null; preview.value = null; reauthDialog.value?.close(); reauthOpen.value = false
 }
 function openReauth() {
   if (!user.value) return

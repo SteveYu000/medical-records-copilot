@@ -18,6 +18,7 @@ class ReasonablenessRun(Base):
     total_score: Mapped[int] = mapped_column(Integer, default=0)
     grade: Mapped[str] = mapped_column(String(8), default="存疑")
     factor_scores: Mapped[list] = mapped_column(JSON, default=list)
+    evidence_graph: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     degraded: Mapped[bool] = mapped_column(Boolean, default=False)
     degrade_reason: Mapped[str | None] = mapped_column(String(80))
     model_id: Mapped[str | None] = mapped_column(String(80))

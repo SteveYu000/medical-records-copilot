@@ -81,6 +81,9 @@ class Settings(BaseSettings):
     review_min_rrf: float = 0.12  # RRF 相关度阈值（0–1）；低于该值的父块被过滤
     # 二级检索（网络爬虫，移植 HyKGE search_web）：本地指南 RAG 无依据时，抓 A+医学百科实体摘要
     reasonableness_web_enable: bool = False
+    # Supplement local guidelines with web evidence for the primary diagnosis
+    # even when the local corpus returns generic neighbors.
+    reasonableness_web_supplement: bool = False
     reasonableness_web_sim_threshold: float = 0.2  # 查询—摘要 相似度阈值（HyKGE WEB_Filter_SIM_THRESHOLD）
     reasonableness_web_timeout_seconds: float = 8.0
     reasonableness_web_proxy: str = ""  # 可选，如 http://user:pass@host:port

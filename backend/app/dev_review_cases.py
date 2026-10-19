@@ -242,8 +242,8 @@ def _document(db, doctor: User, encounter: Encounter, *, client_key: str, docume
     return document
 
 
-def _reset(db) -> None:
-    patients = list(db.scalars(select(Patient).where(Patient.external_id.like(f"{PATIENT_PREFIX}%"))))
+def _reset(db, prefix: str = PATIENT_PREFIX) -> None:
+    patients = list(db.scalars(select(Patient).where(Patient.external_id.like(f"{prefix}%"))))
     if not patients:
         return
     patient_ids = [item.id for item in patients]

@@ -28,11 +28,14 @@ def available() -> bool:
 
 
 def _read_stream(response) -> str:
-    raw, frame, total, completed = "", [], 0, None
+    raw, frame, transport_total, completed = "", [], 0, None
     for line in response.iter_lines():
-        total += len(line.encode("utf-8"))
-        if total > 131072:
-            raise ValueError("model output too large")
+        transport_total += len(line.encode("utf-8"))
+        # Reasoning events are not part of the structured output; cap them
+        # separately so a long chain of thought does not masquerade as an
+        # oversized JSON answer.
+        if transport_total > 4 * 1024 * 1024:
+            raise ValueError("model stream too large")
         if line.startswith("data:"):
             frame.append(line[5:].lstrip())
             continue
@@ -47,6 +50,8 @@ def _read_stream(response) -> str:
             if not isinstance(event.get("delta"), str):
                 raise ValueError("invalid model text delta")
             raw += event["delta"]
+            if len(raw.encode("utf-8")) > 131072:
+                raise ValueError("model output too large")
         elif kind in {"response.failed", "response.incomplete", "error",
                       "response.refusal.delta", "response.refusal.done"}:
             raise ValueError("model stream failed or refused")
@@ -58,12 +63,13 @@ def _read_stream(response) -> str:
     return completed
 
 
-def _responses_structured(config, system: str, text: str, schema: dict, name: str, headers: dict) -> str:
+def _responses_structured(config, system: str, text: str, schema: dict, name: str, headers: dict,
+                          max_output_tokens: int = 2048) -> str:
     payload = {
         "model": config.text_model_name,
         "stream": True,
         "store": False,
-        "max_output_tokens": 2048,
+        "max_output_tokens": max_output_tokens,
         "instructions": system,
         "input": [{"role": "user", "content": [{"type": "input_text", "text": text}]}],
         "text": {"format": {"type": "json_schema", "name": name, "strict": True, "schema": schema}},
@@ -101,7 +107,8 @@ def _chat_structured(config, system: str, text: str, schema: dict, headers: dict
         return chat_response_text(response.json())
 
 
-def structured(system: str, user: str, schema: dict, *, name: str = "reasonableness", seed: int | None = None) -> dict:
+def structured(system: str, user: str, schema: dict, *, name: str = "reasonableness",
+               seed: int | None = None, max_output_tokens: int = 2048) -> dict:
     """调用文本模型并返回符合 `schema` 的 JSON 对象。"""
     if not available():
         raise AiUnavailable("未配置 HTTP 文本模型")
@@ -111,7 +118,7 @@ def structured(system: str, user: str, schema: dict, *, name: str = "reasonablen
     if config.text_model_protocol == "chat":
         answer = _chat_structured(config, system, text, schema, headers)
     else:
-        answer = _responses_structured(config, system, text, schema, name, headers)
+        answer = _responses_structured(config, system, text, schema, name, headers, max_output_tokens)
     result = json.loads(answer)
     if not isinstance(result, dict):
         raise ValueError("invalid model JSON")

@@ -23,9 +23,10 @@ from app.modules.audit.service import audit
 from app.modules.clinical_facts.models import ClinicalFact
 from app.modules.documents.models import ClinicalDocument
 from app.modules.documents.service import require_document
+from app.modules.history import service as history_service
 from app.modules.patients.models import Encounter
 from app.modules.knowledge import service as knowledge
-from app.modules.reasonableness import prompts, retrieval, scoring, text_ai, web_search
+from app.modules.reasonableness import evidence_graph, prompts, retrieval, scoring, text_ai, web_search
 from app.modules.reasonableness.models import (
     ReasonablenessFinding,
     ReasonablenessGuideline,
@@ -45,6 +46,7 @@ SEVERITY_PENALTY = {"red": 45, "yellow": 20, "green": 5}
 DISEASE_TERMS = (
     "蛛网膜下腔出血", "硬膜下血肿", "硬膜外血肿", "脑挫裂伤", "动静脉畸形", "胶质母细胞瘤",
     "三叉神经痛", "面肌痉挛", "下肢深静脉血栓", "颅内感染", "脑膜瘤", "听神经瘤", "垂体瘤",
+    "胶质瘤", "星形细胞瘤", "室管膜瘤", "髓母细胞瘤", "脑转移瘤",
     "脑出血", "脑梗死", "脑缺血", "颅脑损伤", "颅内肿瘤", "脑积水", "脑疝", "脑膜炎", "脑脓肿",
     "癫痫", "动脉瘤", "帕金森", "高血压", "糖尿病", "冠心病", "肺炎", "肺栓塞",
     "头痛", "头晕", "呕吐", "抽搐", "意识障碍", "开颅",
@@ -84,19 +86,6 @@ def _document_text(document) -> str:
     if document.pending_note:
         parts.append(document.pending_note)
     return "\n".join(parts).strip()
-
-
-def _history_text(db, encounter) -> str:
-    others = db.scalars(select(Encounter).where(
-        Encounter.patient_id == encounter.patient_id, Encounter.id != encounter.id)).all()
-    blocks = []
-    for item in others:
-        docs = db.scalars(select(ClinicalDocument).where(ClinicalDocument.encounter_id == item.id)).all()
-        for doc in docs:
-            text = _document_text(doc)
-            if text:
-                blocks.append(f"[{item.department} {item.admitted_at}] {text}")
-    return "\n".join(blocks).strip()
 
 
 def _category(term: str, kind: str) -> str:
@@ -154,6 +143,14 @@ def _split_terms(current_text: str, history_text: str) -> list[dict]:
                               "certainty": item.get("certainty", "unknown"), "kind": item.get("kind", "current"),
                               "span_start": 0, "span_end": 0, "retrieval_keys": item.get("retrieval_keys") or [item["std_term"]]})
             if terms:
+                # The model is not reliable for low-frequency terms; merge the
+                # deterministic rule terms so triad checks never depend on a
+                # single model response.
+                known = {(item["std_term"], item["kind"]) for item in terms}
+                for item in _rule_terms(history_text, "history") + _rule_terms(current_text, "current"):
+                    if (item["std_term"], item["kind"]) not in known:
+                        terms.append(item)
+                        known.add((item["std_term"], item["kind"]))
                 return terms
         except Exception:  # noqa: BLE001
             pass
@@ -261,7 +258,7 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
 
     encounter = db.get(Encounter, document.encounter_id)
     current_text = _document_text(document)
-    history_text = _history_text(db, encounter) if encounter else ""
+    history_text = history_service.history_text(db, encounter)
     facts = list(db.scalars(select(ClinicalFact).where(
         ClinicalFact.encounter_id == document.encounter_id)))
     fact_dicts = [{"id": f.id, "statement": f.statement, "status": f.status} for f in facts]
@@ -290,11 +287,20 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
             guidelines = scoring.relabel_by_position(
                 [item for item in scored if item["relevance"] >= settings.review_min_rrf
                  ][:settings.review_top_parents])
+            diagnosis_terms = [t["std_term"] for t in terms if t["kind"] == "current" and not t["negated"]
+                               and t["category"] in ("diagnosis", "past_disease")]
+            if not diagnosis_terms:
+                diagnosis_terms = [t["std_term"] for t in terms if t["kind"] == "current" and not t["negated"]]
+            web_items: list[dict] = []
+            if settings.reasonableness_web_enable and settings.reasonableness_web_supplement and diagnosis_terms:
+                web_items = _web_guidelines(diagnosis_terms, query)
+                if web_items:
+                    guidelines = _merge_web_supplement(web_items, guidelines, settings.review_top_parents)
             if not guidelines:
-                if settings.reasonableness_web_enable:
+                if settings.reasonableness_web_enable and not web_items:
                     guidelines = _web_guidelines(query_terms, query)
-                    if not guidelines:
-                        reasons.append("web_unavailable")
+                if not guidelines:
+                    reasons.append("web_unavailable")
                 if not guidelines:
                     no_evidence = True
         except retrieval.RetrievalUnavailable:
@@ -308,10 +314,13 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
                          "suggestion": "请补充更明确的诊断/检查信息，或人工查阅指南。",
                          "evidence": [], "location": None, "highlight_start": None, "highlight_end": None})
     factors, total_score, grade = _factor_scores(findings)
+    graph = evidence_graph.generate(current_text=current_text, history_text=history_text,
+                                    findings=findings, terms=terms, guidelines=guidelines,
+                                    history_available=bool(history_text), score=total_score, grade=grade)
 
     run = ReasonablenessRun(encounter_id=document.encounter_id, document_id=document.id,
                             state_version=document.revision, total_score=total_score, grade=grade,
-                            factor_scores=factors, degraded=bool(reasons),
+                            factor_scores=factors, evidence_graph=graph, degraded=bool(reasons),
                             degrade_reason=",".join(reasons) or None,
                             model_id=settings.text_model_name or None, scored_at=time.time())
     db.add(run)
@@ -345,6 +354,21 @@ def _cosine(a: list[float], b: list[float]) -> float:
     norm_a = math.sqrt(sum(x * x for x in a))
     norm_b = math.sqrt(sum(y * y for y in b))
     return dot / (norm_a * norm_b) if norm_a and norm_b else 0.0
+
+
+def _merge_web_supplement(web: list[dict], local: list[dict], limit: int = 5) -> list[dict]:
+    """Keep at most two web items, then fill the rest from local guidelines."""
+    merged: list[dict] = []
+    seen: set[str] = set()
+    for item in (web[:2] + local):
+        key = item.get("parent_chunk_id") or f"{item.get('doc_id')}:{item.get('heading_path')}"
+        if key in seen:
+            continue
+        seen.add(key)
+        merged.append(item)
+        if len(merged) >= limit:
+            break
+    return scoring.relabel_by_position(merged)
 
 
 def _web_guidelines(query_terms: list[str], query: str) -> list[dict]:
@@ -391,17 +415,79 @@ def _web_guidelines(query_terms: list[str], query: str) -> list[dict]:
     return items[: settings.review_top_parents]
 
 
+def _similarity_label(value: float) -> str:
+    if value >= 0.7:
+        return "高度相关"
+    if value >= 0.4:
+        return "部分相关"
+    return "不相关"
+
+
 def build_view(db, run: ReasonablenessRun) -> dict:
+    settings = get_settings()
     terms = db.scalars(select(ReasonablenessTerm).where(ReasonablenessTerm.run_id == run.id)).all()
     guidelines = db.scalars(select(ReasonablenessGuideline).where(ReasonablenessGuideline.run_id == run.id)
                             .order_by(ReasonablenessGuideline.relevance.desc())).all()
     findings = db.scalars(select(ReasonablenessFinding).where(ReasonablenessFinding.run_id == run.id)).all()
+
+    guideline_rows = _rows(guidelines)
+    local_count = web_count = 0
+    for row in guideline_rows:
+        is_web = (row.get("doc_id") or "").startswith("web:")
+        if is_web:
+            web_count += 1
+        else:
+            local_count += 1
+        row["source"] = "web_search" if is_web else "knowledge_base"
+        row["source_label"] = "网络检索（A+医学百科）" if is_web else "本地知识库检索"
+        row["similarity"] = row.get("relevance")
+        row["similarity_label"] = ("未评分" if is_web and not row.get("scores")
+                                   else _similarity_label(row.get("relevance") or 0.0))
+        row["similarity_type"] = (
+            "cosine_embedding" if is_web and row.get("scores") else
+            "unavailable" if is_web else "rrf_rank_fusion"
+        )
+        row["similarity_threshold"] = (settings.reasonableness_web_sim_threshold if is_web
+                                       else settings.review_min_rrf)
+
+    term_rows = _rows(terms)
+    finding_rows = _rows(findings)
+    graph = run.evidence_graph or evidence_graph.rule_graph(
+        findings=finding_rows, terms=term_rows, guidelines=guideline_rows,
+        history_available="history_unavailable" not in (run.degrade_reason or ""),
+        score=run.total_score, grade=run.grade)
+    finding_sources = {"hardcoded_rule": 0, "retrieval_rule": 0}
+    for row in finding_rows:
+        retrieval_rule = row.get("code") == "no_guideline_evidence"
+        row["source"] = "retrieval_rule" if retrieval_rule else "hardcoded_rule"
+        row["source_label"] = "检索阈值规则" if retrieval_rule else "硬编码规则"
+        row["similarity"] = None if retrieval_rule else 1.0
+        row["similarity_type"] = "coverage_gate" if retrieval_rule else "deterministic_match"
+        finding_sources[row["source"]] += 1
+
     return {"id": run.id, "encounter_id": run.encounter_id, "document_id": run.document_id,
             "state_version": run.state_version, "total_score": run.total_score, "grade": run.grade,
             "factor_scores": run.factor_scores, "degraded": run.degraded, "degrade_reason": run.degrade_reason,
             "model_id": run.model_id, "scored_at": run.scored_at,
             "no_evidence": "no_evidence" in (run.degrade_reason or ""),
-            "terms": _rows(terms), "guidelines": _rows(guidelines), "findings": _rows(findings)}
+            "provenance": {
+                "findings_engine": "hardcoded_rule_engine",
+                "finding_sources": finding_sources,
+                "guideline_sources": {"knowledge_base": local_count, "web_search": web_count},
+                "similarity": {
+                    "knowledge_base": {"method": "RRF rank fusion", "field": "relevance",
+                                       "range": [0, 1], "threshold": settings.review_min_rrf},
+                    "web_search": {"method": "embedding cosine", "field": "relevance",
+                                   "range": [-1, 1], "threshold": settings.reasonableness_web_sim_threshold},
+                    "hardcoded_rule": {"method": "deterministic exact match", "field": "similarity",
+                                       "range": [1, 1], "threshold": None},
+                },
+                "text_model": {"id": run.model_id,
+                               "role": "S1 history integration and S2 term extraction; findings are rule-generated"},
+                "web_search_enabled": bool(settings.reasonableness_web_enable),
+            },
+            "terms": term_rows, "guidelines": guideline_rows, "findings": finding_rows,
+            "evidence_graph": graph}
 
 
 def _rows(items):

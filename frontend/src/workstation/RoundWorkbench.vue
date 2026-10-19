@@ -381,7 +381,7 @@ defineExpose({ save: saveAll, openVersions, syncDocument,
           <div class="inline-notice">影像结论来自多模态模型，仅供参考；核对后才写入本次输入，不自动成为事实。</div>
         </details>
       </div><aside class="reference-panel history-reference">
-        <div class="small-label">上次病程 · 仅作对照</div><h3>上次资料</h3>
+        <div class="small-label">患者历史病历 · 仅作对照</div><h3>历史资料</h3>
         <p id="history-time">{{ historyTime || '暂无可用历史病历' }}</p>
         <div id="history-text">{{ historyText || '尚未保存历史病历。不会自动填入患者病情。' }}</div>
         <div class="inline-notice">历史资料只作对照，不自动成为本次观察。</div>

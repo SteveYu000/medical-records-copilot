@@ -31,6 +31,12 @@ class GuidelineView(BaseModel):
     scores: list = Field(default_factory=list)
     seeds: list = Field(default_factory=list)
     low_confidence: bool
+    source: str | None = None
+    source_label: str | None = None
+    similarity: float | None = None
+    similarity_label: str | None = None
+    similarity_type: str | None = None
+    similarity_threshold: float | None = None
 
 
 class FindingView(BaseModel):
@@ -46,6 +52,10 @@ class FindingView(BaseModel):
     highlight_start: int | None = None
     highlight_end: int | None = None
     review_status: str
+    source: str | None = None
+    source_label: str | None = None
+    similarity: float | None = None
+    similarity_type: str | None = None
 
 
 class ReviewRunView(BaseModel):
@@ -65,6 +75,8 @@ class ReviewRunView(BaseModel):
     terms: list[TermView] = Field(default_factory=list)
     guidelines: list[GuidelineView] = Field(default_factory=list)
     findings: list[FindingView] = Field(default_factory=list)
+    evidence_graph: dict | None = None
+    provenance: dict | None = None
 
 
 FactorName = Literal["timeline", "completeness", "triad_consistency",

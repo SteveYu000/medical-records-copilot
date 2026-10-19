@@ -77,12 +77,22 @@ export interface ReasonablenessGuideline {
   id: string; parent_chunk_id: string; doc_id: string | null; heading_path: string | null;
   parent_content: string; matched_child_ids: string[]; matched_child_texts: string[]; relevance: number; relevance_label: string;
   scores: number[]; seeds: number[]; low_confidence: boolean;
+  source?: 'knowledge_base' | 'web_search'; source_label?: string; similarity?: number;
+  similarity_label?: string; similarity_type?: string; similarity_threshold?: number | null;
 }
 export interface ReasonablenessFinding {
   id: string; code: string; severity: 'green' | 'yellow' | 'red'; factor: string; message: string;
   location: string | null; evidence: unknown[]; suggestion: string | null;
   highlight_start: number | null; highlight_end: number | null; review_status: string;
+  source?: string; source_label?: string; similarity?: number | null; similarity_type?: string;
 }
+export interface EvidenceGraphNode {
+  id: string; type: string; label: string; detail: string; source: string; severity: string;
+  similarity: number | null; similarity_label: string | null; ref: string | null;
+}
+export interface EvidenceGraphEdge { from: string; to: string; relation: string; label: string }
+export interface EvidenceGraph { mode: 'ai' | 'rule'; summary: string; nodes: EvidenceGraphNode[]; edges: EvidenceGraphEdge[] }
+
 export interface FactorScore { factor: string; score: number; reason: string }
 export interface ReasonablenessRun {
   id: string; encounter_id: string; document_id: string; state_version: number; total_score: number;
@@ -90,6 +100,12 @@ export interface ReasonablenessRun {
   no_evidence?: boolean;
   model_id: string | null; scored_at: number; terms: ReasonablenessTerm[];
   guidelines: ReasonablenessGuideline[]; findings: ReasonablenessFinding[];
+  evidence_graph?: EvidenceGraph;
+  provenance?: {
+    findings_engine: string; finding_sources: Record<string, number>; guideline_sources: Record<string, number>;
+    similarity: Record<string, { method: string; field: string; range: number[]; threshold: number | null }>;
+    text_model: { id: string | null; role: string }; web_search_enabled: boolean;
+  };
 }
 
 export const getReasonableness = (documentId: string) =>

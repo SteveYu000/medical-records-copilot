@@ -43,6 +43,30 @@ def test_reasonableness_review_runs_without_model(client, environment):
     assert latest["id"] == result["id"]
 
 
+def test_web_supplement_keeps_web_evidence():
+    web = [{"parent_chunk_id": "web:Castleman", "relevance": 0.7}]
+    local = [{"parent_chunk_id": "local:1", "relevance": 1.0},
+             {"parent_chunk_id": "local:2", "relevance": 0.9}]
+
+    merged = service._merge_web_supplement(web, local, 5)
+
+    assert merged[0]["parent_chunk_id"] == "web:Castleman"
+    assert len(merged) == 3
+
+
+def test_review_returns_rule_evidence_graph(client, environment):
+    document_id = _seed_document(environment, text="诊断：脑出血。患者诉头痛3小时。")
+
+    result = client.post(f"/api/documents/{document_id}/reasonableness").json()
+
+    graph = result["evidence_graph"]
+    assert graph["mode"] == "rule"
+    ids = {node["id"] for node in graph["nodes"]}
+    assert any(node["type"] == "finding" for node in graph["nodes"])
+    assert any(node["type"] == "rule" for node in graph["nodes"])
+    assert all(edge["from"] in ids and edge["to"] in ids for edge in graph["edges"])
+
+
 def test_reasonableness_is_idempotent_per_version(client, environment):
     document_id = _seed_document(environment, text="诊断：脑梗死。")
 
@@ -71,7 +95,8 @@ def test_scheduler_reviews_due_documents(environment):
 
 
 def _review_settings():
-    return Settings(reasonableness_web_enable=True, text_model_provider="disabled", review_min_rrf=0.12)
+    return Settings(reasonableness_web_enable=True, reasonableness_web_supplement=False,
+                    text_model_provider="disabled", review_min_rrf=0.12)
 
 
 def _local_guideline():
