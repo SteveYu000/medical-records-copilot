@@ -263,7 +263,7 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
     current_text = _document_text(document)
     history_text = _history_text(db, encounter) if encounter else ""
     facts = list(db.scalars(select(ClinicalFact).where(
-        ClinicalFact.encounter_id == document.encounter_id, ClinicalFact.status == "confirmed")))
+        ClinicalFact.encounter_id == document.encounter_id)))
     fact_dicts = [{"id": f.id, "statement": f.statement, "status": f.status} for f in facts]
 
     integrated = _integrate(current_text, history_text)

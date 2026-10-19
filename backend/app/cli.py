@@ -42,6 +42,8 @@ def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("seed-demo")
+    review_cases = sub.add_parser("seed-review-cases")
+    review_cases.add_argument("--reset", action="store_true")
     worker = sub.add_parser("worker")
     worker.add_argument("--once", action="store_true")
     worker.add_argument("--poll", type=float, default=2)
@@ -74,6 +76,9 @@ def main():
             db.add(User(username=arguments.username, name=arguments.name, department=arguments.department,
                         role=arguments.role, password_hash=hash_password(password)))
         print("用户已创建；患者授权由医院同步适配器导入。")
+    elif arguments.command == "seed-review-cases":
+        from app.dev_review_cases import seed_review_cases
+        seed_review_cases(reset=arguments.reset)
     else:
         if get_settings().task_mode != "local":
             raise SystemExit("Celery 模式请启动专用 Celery Worker")

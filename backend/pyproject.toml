@@ -26,6 +26,7 @@ include = ["app*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 markers = ["postgres: requires TEST_POSTGRES_URL", "audio: requires ffmpeg and ffprobe"]
 
 [tool.ruff]

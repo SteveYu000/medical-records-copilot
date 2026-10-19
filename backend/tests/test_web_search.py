@@ -1,16 +1,59 @@
-"""二级爬虫检索（移植 HyKGE utils/search_web）：抓取解析、缓存、相似度过滤。"""
+"""二级爬虫检索（移植 HyKGE utils/search_web）：抓取解析、缓存、相似度过滤。
+
+实时检索自己的关键词（会真实访问 A+医学百科）：
+
+    python tests/test_web_search.py 脑膜瘤 肺炎
+    # 或
+    $env:WEB_SEARCH_KEYWORD="脑膜瘤"; python -m pytest tests/test_web_search.py -s -k live
+"""
 
 import json
+import os
+import sys
+import time
+from pathlib import Path
 from urllib.parse import quote
 
-from app.core.config import Settings
-from app.modules.reasonableness import service, web_search
+if __package__ in (None, ""):
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from app.core.config import Settings  # noqa: E402
+from app.modules.reasonableness import service, web_search  # noqa: E402
 
 
 class _FakeResponse:
     def __init__(self, text: str, status_code: int = 200) -> None:
         self.text = text
         self.status_code = status_code
+
+
+def _live_lookup(keyword: str) -> None:
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:  # noqa: BLE001 - pytest 捕获流可能不支持 reconfigure
+        pass
+    searcher = web_search.WebSearcher()
+    url = web_search.BASE_URL + quote(keyword)
+    print(f"\n关键词: {keyword}")
+    print(f"请求地址: {url}")
+    started = time.perf_counter()
+    try:
+        response = searcher.fetch(url)
+    except Exception as exc:  # noqa: BLE001 - 手动排查时打印真实异常
+        print(f"请求失败: {exc!r}")
+        return
+    print(f"HTTP 状态: {response.status_code}  耗时: {time.perf_counter() - started:.2f}s")
+    if response.status_code != 200:
+        print("检索结果: None")
+        return
+    parser = web_search._FirstParagraph()
+    parser.feed(response.text)
+    accepted = (bool(parser.text)
+                and web_search.NOT_FOUND_TITLE not in parser.title
+                and web_search.DISAMBIGUATION_TEXT not in parser.text)
+    print(f"页面标题: {parser.title or '(空)'}")
+    print(f"首段摘要: {parser.text or '(未解析到)'}")
+    print(f"过滤后结果: {(parser.text if accepted else None)!r}")
 
 
 def test_first_paragraph_extracts_title_and_abstract():
@@ -190,3 +233,24 @@ def test_web_guidelines_limits_entities_and_results(monkeypatch):
     assert len(items) == 1
     assert items[0]["parent_chunk_id"] == "web:A"
     assert items[0]["low_confidence"] is True
+
+
+def test_live_keyword_lookup():
+    """设置 WEB_SEARCH_KEYWORD 后执行真实网络检索；用 pytest -s 查看输出。"""
+    keyword = (os.environ.get("WEB_SEARCH_KEYWORD") or "").strip()
+    if not keyword:
+        import pytest
+        pytest.skip("设置 WEB_SEARCH_KEYWORD 后执行实时检索")
+    _live_lookup(keyword)
+
+
+if __name__ == "__main__":
+    keywords = [arg.strip() for arg in sys.argv[1:] if arg.strip()]
+    if not keywords:
+        fallback = (os.environ.get("WEB_SEARCH_KEYWORD") or "").strip()
+        keywords = [fallback] if fallback else []
+    if not keywords:
+        print("用法: python tests/test_web_search.py 关键词 [关键词...]")
+        raise SystemExit(2)
+    for keyword in keywords:
+        _live_lookup(keyword)
