@@ -8,8 +8,8 @@ import pytest
 from sqlalchemy import select
 
 from app.core.config import get_settings
-from app.modules.completion import registry, service
-from app.modules.completion.models import CompletionFeedback, CompletionRun, InferenceSlot
+from app.modules.completion import local_index, registry, service
+from app.modules.completion.models import CompletionFeedback, CompletionMemory, CompletionRun, InferenceSlot
 from app.modules.text_model.adapters import UnavailableTextProvider
 
 
@@ -377,3 +377,103 @@ def test_transcript_confirmation_only_creates_pending_facts_with_evidence(client
     assert all(fact["status"] == "pending" and fact["source"]["recording_id"] == recording["id"] for fact in facts)
     assert {f["id"] for f in client.post(extraction, json=body).json()["items"]} == {f["id"] for f in facts}
 
+
+
+def test_candidate_stream_emits_each_candidate_and_accept_is_atomic(client, model):
+    _, doc, _, body = workbench(client, False)
+    root = f"/api/documents/{doc['id']}/completion"
+    model.answer = {"candidates": [
+        {"text": "肌力", "replace_tail": "肌", "source_ids": []},
+        {"text": "肌张力", "replace_tail": "肌", "source_ids": []},
+    ]}
+    body["prefix"] = "右上肢肌"
+    response = client.post(root + "/candidates/stream", json=body)
+    assert response.status_code == 200, response.text
+    events = [json.loads(line) for line in response.text.splitlines() if line]
+    candidates = [event["candidate"] for event in events if event.get("event") == "candidate"]
+    assert [candidate["text"] for candidate in candidates] == ["肌力", "肌张力"]
+    assert events[-1]["event"] == "result" and events[-1]["status"] == "ready"
+
+    accepted = client.post(root + f"/{body['request_id']}/accept",
+                           json={"candidate_id": candidates[0]["id"]})
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["candidate"]["text"] == "肌力"
+    assert client.post(root + f"/{body['request_id']}/accept",
+                       json={"candidate_id": candidates[0]["id"]}).status_code == 200
+    assert client.post(root + f"/{body['request_id']}/accept",
+                       json={"candidate_id": str(uuid.uuid4())}).status_code == 422
+
+
+def test_repeated_accept_is_recalled_locally_before_the_model(client, environment, model, monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "completion_memory_min_accepts", 1)
+    monkeypatch.setattr(settings, "completion_memory_confidence", 0.0)
+    _, doc, _, body = workbench(client, False)
+    root = f"/api/documents/{doc['id']}/completion"
+    model.answer = {"candidates": [{"text": "肌力", "replace_tail": "肌", "source_ids": []}]}
+    body["prefix"] = "右上肢肌"
+    first = client.post(root + "/candidates", json=body).json()
+    assert first["provider"] == model.name
+    candidate = first["candidates"][0]
+    assert client.post(root + f"/{body['request_id']}/accept",
+                       json={"candidate_id": candidate["id"]}).status_code == 200
+
+    model.calls.clear()
+    second = {**body, "request_id": str(uuid.uuid4()), "input_seq": 2, "local_version": 2}
+    value = client.post(root + "/candidates", json=second).json()
+    assert value["provider"] == "local-trie", value
+    assert [item["text"] for item in value["candidates"]] == ["肌力"]
+    assert not model.calls
+    with environment() as db:
+        memory = db.scalar(select(CompletionMemory))
+        assert memory is not None and memory.accept_count == 1
+
+
+def test_local_memory_is_scoped_to_one_encounter(environment):
+    from app.modules.identity.models import User
+
+    with environment.begin() as db:
+        user = db.scalar(select(User).where(User.username == "doctor"))
+        db.add(CompletionMemory(actor_id=user.id, department="神经外科", section="objective",
+                                patient_scope="encounter-a", context_key="右上肢", text="肌力",
+                                replace_tail="肌", accept_count=20, reject_count=0))
+        db.flush()
+    with environment() as db:
+        same = local_index.candidates(db, actor_id=user.id, department="神经外科",
+                                      section="objective", encounter_id="encounter-a", prefix="右上肢肌")
+        other = local_index.candidates(db, actor_id=user.id, department="神经外科",
+                                       section="objective", encounter_id="encounter-b", prefix="右上肢肌")
+    assert [item["text"] for item in same.items] == ["肌力"]
+    assert other.items == []
+
+
+def test_guideline_corpus_feeds_the_local_trie(environment, monkeypatch):
+    settings = get_settings()
+    monkeypatch.setattr(settings, "completion_corpus_enabled", True)
+    with environment() as db:
+        value = local_index.candidates(db, actor_id="corpus-test", department="神经外科",
+                                       section="objective", encounter_id="corpus-encounter",
+                                       prefix="右上肢肌", limit=3)
+    assert value.confident
+    assert any(item["text"].startswith("肌") and item["replace_tail"] == "肌" for item in value.items)
+
+
+def test_provider_stream_candidates_are_forwarded_incrementally(client, model, monkeypatch):
+    class StreamingModel:
+        name = "test-stream"
+        async def stream_candidates(self, context, sources):
+            yield {"text": "肌力", "replace_tail": "肌", "source_ids": []}
+            yield {"text": "肌张力", "replace_tail": "肌", "source_ids": []}
+        async def generate(self, mode, context, sources):
+            raise AssertionError("streaming path should be used")
+    monkeypatch.setattr(service, "text_provider", lambda: StreamingModel())
+    _, doc, _, body = workbench(client, False)
+    body["prefix"] = "右上肢肌"
+    response = client.post(f"/api/documents/{doc['id']}/completion/candidates/stream", json=body)
+    assert response.status_code == 200, response.text
+    events = [json.loads(line) for line in response.text.splitlines() if line]
+    candidates = [event["candidate"] for event in events if event.get("event") == "candidate"]
+    assert [candidate["text"] for candidate in candidates] == ["肌力", "肌张力"]
+    assert events[-1]["event"] == "result" and events[-1]["status"] == "ready"
+    assert client.post(f"/api/documents/{doc['id']}/completion/{body['request_id']}/accept",
+                       json={"candidate_id": candidates[0]["id"]}).status_code == 200

@@ -81,6 +81,12 @@ def is_active(request_id):
         return valid(db, db.get(CompletionRun, request_id))
 
 
+def accepted(request_id):
+    with db_core.session_factory()() as db:
+        run = db.get(CompletionRun, request_id)
+        return bool(run and (run.result or {}).get("accepted_candidate_id"))
+
+
 def finish(request_id, status, result=None):
     with db_core.session_factory().begin() as db:
         run = db.get(CompletionRun, request_id)

@@ -46,3 +46,23 @@ class InferenceSlot(Base):
     owner_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     lease_until: Mapped[float] = mapped_column(Float, default=0)
 
+
+class CompletionMemory(Base):
+    """Locally accepted continuation phrases, scoped to one encounter."""
+
+    __tablename__ = "completion_memory"
+    __table_args__ = (UniqueConstraint("actor_id", "department", "section", "patient_scope",
+                                       "context_key", "text", "replace_tail"),)
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    department: Mapped[str] = mapped_column(String(80), default="")
+    section: Mapped[str] = mapped_column(String(24))
+    patient_scope: Mapped[str] = mapped_column(String(36))
+    context_key: Mapped[str] = mapped_column(String(120))
+    text: Mapped[str] = mapped_column(String(200))
+    replace_tail: Mapped[str] = mapped_column(String(32), default="")
+    accept_count: Mapped[int] = mapped_column(Integer, default=0)
+    reject_count: Mapped[int] = mapped_column(Integer, default=0)
+    last_used_at: Mapped[float] = mapped_column(Float, default=time.time)
+    created_at: Mapped[float] = mapped_column(Float, default=time.time)
+

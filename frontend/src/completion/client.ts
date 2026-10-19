@@ -1,5 +1,5 @@
-import { ApiError } from '../api'
-import type { CompletionResult, RequestContext } from './types'
+import { ApiError, api, json } from '../api'
+import type { Candidate, CompletionResult, RequestContext } from './types'
 
 async function checked(response: Response) {
   if (response.ok) return response
@@ -17,6 +17,49 @@ export async function completionRequest(documentId: string, mode: 'candidates',
     body: JSON.stringify(body), signal: AbortSignal.any([signal, timeout]),
   }))
   return response.json()
+}
+
+export async function candidateStreamRequest(documentId: string, body: RequestContext, signal: AbortSignal,
+  onCandidate: (candidate: Candidate, event: CompletionResult) => void,
+  status: () => void): Promise<CompletionResult> {
+  const timeout = AbortSignal.timeout(body.remaining_budget_ms)
+  const response = await checked(await fetch(`/api/documents/${documentId}/completion/candidates/stream`, {
+    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body), signal: AbortSignal.any([signal, timeout]),
+  }))
+  if (!response.body) throw new Error('当前浏览器未提供响应流')
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let size = 0
+  let result: CompletionResult | undefined
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.length
+      if (size > 262144) throw new Error('补全响应过大')
+      buffer += decoder.decode(value, { stream: true })
+      let newline: number
+      while ((newline = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, newline); buffer = buffer.slice(newline + 1)
+        if (!line.trim()) continue
+        const event = JSON.parse(line) as CompletionResult
+        if (event.event === 'candidate' && event.candidate) onCandidate(event.candidate, event)
+        else if (event.event === 'result') result = event
+        else if (event.event === 'status') status()
+      }
+    }
+    if (!result) throw new Error('候选响应未完成')
+    return result
+  } finally { await reader.cancel().catch(() => {}); reader.releaseLock() }
+}
+
+export function acceptCompletion(documentId: string, requestId: string, candidateId: string) {
+  return api<{ request_id: string; candidate: Candidate }>(
+    `/documents/${documentId}/completion/${requestId}/accept`,
+    json('POST', { candidate_id: candidateId }),
+  )
 }
 
 export async function continuationRequest(documentId: string, body: RequestContext, signal: AbortSignal,

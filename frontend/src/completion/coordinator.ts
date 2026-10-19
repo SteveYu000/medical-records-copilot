@@ -1,9 +1,10 @@
-import { cancelCompletion, completionRequest, continuationRequest } from './client'
-import type { CompletionResult, Context, RequestContext } from './types'
+import { cancelCompletion, candidateStreamRequest, continuationRequest } from './client'
+import type { Candidate, CompletionResult, Context, RequestContext } from './types'
 
 interface Callbacks {
   context: () => Omit<Context, 'editor_session_id' | 'input_seq' | 'local_version'> | null;
   candidates: (result: CompletionResult | null, ranked: boolean) => void;
+  candidate?: (candidate: Candidate, event: CompletionResult) => void;
   ghost: (result: CompletionResult | null) => void;
   status: (value: string) => void;
   error: (error: Error) => void;
@@ -50,6 +51,11 @@ export class CompletionCoordinator {
     this.timers.push(setTimeout(() => void this.findCandidates(context, start), 150))
     this.timers.push(setTimeout(() => void this.findContinuation(context), 600))
   }
+
+  stop(requestId: string) {
+    const controller = this.controllers.get(requestId)
+    if (controller) { controller.abort(); this.controllers.delete(requestId) }
+  }
   compositionStart() { this.composing = true; this.cancel() }
   compositionEnd() { this.composing = false; this.changed(false) }
   dispose() { this.cancel(); this.disposed = true }
@@ -67,12 +73,21 @@ export class CompletionCoordinator {
     const body = this.body(context, remaining())
     const controller = this.controller(body)
     try {
-      const result = await completionRequest(this.documentId, 'candidates', body, controller.signal)
+      const result = await candidateStreamRequest(this.documentId, body, controller.signal,
+        (candidate, event) => {
+          if (!this.matches(event) || controller.signal.aborted || remaining() <= 0) return
+          this.lastResult = true
+          this.callbacks.candidate?.(candidate, { ...event, request_id: body.request_id })
+        },
+        () => {
+          if (this.matches(context)) this.callbacks.status('正在生成候选…')
+        })
       if (!this.matches(result) || controller.signal.aborted || remaining() <= 0 || result.status === 'cancelled') return
-      this.lastResult = true; this.callbacks.candidates(result, false)
+      this.lastResult = true; this.callbacks.candidates(result, true)
       if (result.status === 'unavailable') this.callbacks.status('候选模型不可用，请检查后端文本模型配置')
     } catch (error) {
-      if (this.matches(context) && !controller.signal.aborted && (error as Error).name !== 'TimeoutError') this.callbacks.error(error as Error)
+      if (this.matches(context) && !controller.signal.aborted && (error as Error).name !== 'TimeoutError'
+        && (error as Error).name !== 'AbortError') this.callbacks.error(error as Error)
     } finally { this.controllers.delete(body.request_id) }
   }
   private async findContinuation(context: Context) {

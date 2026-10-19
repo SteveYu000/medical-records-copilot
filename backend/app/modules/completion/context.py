@@ -1,3 +1,5 @@
+import re
+
 from sqlalchemy import select
 
 from app.core.errors import fail
@@ -10,8 +12,11 @@ def evidence_context(db, document, snapshot):
     """Sources from this encounter/round, never a closed list of allowed text."""
     evidence = []
     for fact in (snapshot.facts if snapshot else [])[:40]:
+        statement = (fact.get("statement") or "").strip()
+        if not statement or statement.startswith(("#", "**")) or re.fullmatch(r"[-*]\s*", statement):
+            continue
         evidence.append({
-            "id": fact["id"], "kind": "confirmed_fact", "text": fact["statement"][:500],
+            "id": fact["id"], "kind": "confirmed_fact", "text": statement[:500],
             **{key: fact[key] for key in ("section", "subject", "temporal", "certainty", "polarity", "event_state")},
             "snapshot_id": snapshot.id,
         })

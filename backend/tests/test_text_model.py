@@ -207,3 +207,28 @@ def test_ghost_without_any_sources_is_empty_and_never_guesses_normal_findings(mo
         "section_id": "objective", "prefix": "右额颞顶部术区", "suffix": ""}, [])) == {
         "text": "", "source_ids": [], "evidence_quotes": []}
 
+
+
+def test_candidate_parser_yields_only_complete_objects():
+    text = json.dumps({"candidates": [
+        {"text": "肌力", "replace_tail": "肌", "source_ids": []},
+        {"text": "肌张力", "replace_tail": "肌", "source_ids": []},
+    ]}, ensure_ascii=False)
+    parser = adapters.CandidateParser()
+    got = []
+    for index in range(0, len(text), 5):
+        got.extend(parser.feed(text[index:index + 5]))
+    assert got == [
+        {"text": "肌力", "replace_tail": "肌", "source_ids": []},
+        {"text": "肌张力", "replace_tail": "肌", "source_ids": []},
+    ]
+    assert parser.count == 2
+
+
+def test_candidate_parser_handles_escaped_strings_and_nested_braces():
+    text = '{"candidates":[{"text":"a\\"}b{","replace_tail":"","source_ids":[]}]}'
+    parser = adapters.CandidateParser()
+    got = []
+    for char in text:
+        got.extend(parser.feed(char))
+    assert got == [{"text": 'a"}b{', "replace_tail": "", "source_ids": []}]

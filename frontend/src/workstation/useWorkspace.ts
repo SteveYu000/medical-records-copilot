@@ -10,7 +10,7 @@ export function useWorkspace() {
 const ready = ref(false)
 const user = ref<User | null>(null)
 const username = ref('doctor')
-const password = ref('')
+const password = ref('demo-change-me')
 const config = ref<RuntimeConfig>()
 const message = ref('')
 const query = ref('')

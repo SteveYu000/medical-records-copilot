@@ -82,5 +82,9 @@ def config():
             "text_model_provider": settings.text_model_provider,
             "text_model_protocol": settings.text_model_protocol,
             "candidate_deadline_ms": settings.completion_candidate_timeout_ms,
+            "completion_available": settings.text_model_provider == "http" and settings.text_model_protocol == "responses",
+            "completion_local_enabled": settings.completion_local_enabled,
+            "completion_stream_enabled": settings.completion_stream_enabled,
+            "completion_corpus_enabled": settings.completion_corpus_enabled,
             "max_recording_seconds": settings.max_recording_seconds,
             "max_chunk_bytes": settings.max_chunk_bytes, "max_pending_bytes": 2 * 1024 * 1024}

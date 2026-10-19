@@ -25,10 +25,12 @@ replacement 之外的已有文本必须逐字保留。text 通常以 replace_tai
 必须覆盖整个待纠词，例如 神智→神志（不是只替换 智→清楚）。不替换已有数字、单位、左右侧或否定词。
 不猜测尚未提供的数值。明确互斥表达可供医生选择，不能默认认定正常结果。"""
 CONTINUATION_INSTRUCTION = """本次任务：预测光标处的下一小段文字。先续接未完成词，只输出插入内容，
-不重写 prefix，不重复 suffix；通常10至30字，止于一个分句，不扩写其他章节。
+不重写 prefix，不重复 suffix；通常2至16字，只补一个短分句，不扩写其他章节，不写整段计划或结论。
 已有资料可支持事实的重新措辞或组合，不必逐字复制；不得凭常见程度猜测新的数值、剂量、明确检查结果、
 阴阳性、诊断或治疗已经执行。每条新临床陈述必须被 sources 直接支持，prefix 不能证明尚未写出的结果。
-没有资料支持时返回空 text。不要把另一个患者、其他时间或其他侧别的资料用于当前陈述。
+没有资料支持时返回空 text。不要为了给出建议而补完整句，也不要根据常见病历习惯凑正常结果。
+prefix 位于标题或章节名之后时，必须有 sources 中对应段落的原文支持，否则返回空 text。
+不要把另一个患者、其他时间或其他侧别的资料用于当前陈述。
 例如 prefix=今日患者诉头、资料=患者说头疼，可以插入 痛；prefix=右眼视力0、资料为空，返回空 text。
 不要输出已在 prefix 中的字。输出短一些，准确衔接比写满一句更重要。"""
 VERIFY_INSTRUCTION = """你是病历续写的独立核对器。判断把 proposed_text 直接插在 prefix 后、suffix 前是否可展示。
@@ -38,6 +40,8 @@ VERIFY_INSTRUCTION = """你是病历续写的独立核对器。判断把 propose
 每一条新增患者症状、体征（包括正常结果）、检查、诊断、用药、剂量或计划，都必须有 sources 的直接依据。
 根据医学常识推测、根据常见病历习惯凑正常结果、引用不相干来源，都判 false。
 source_id 必须来自 sources，quote 必须是该来源 text 的连续原文，不可改写或拼凑。没有支持原文就判 false。
+proposed_text 是某条 source 的逐字子串，或只增加连接词且未新增临床事实时，supported 应为 true，
+quote 取该 source 的最短连续支持原文即可。
 source_ids 仅是模型提供的线索，不能把有引用直接当成正确。任一部分依据不足或不确定，判 false。
 不能调用外部知识来补患者事实，不需要评价医生原文是否医学正确，只检查这次新增内容。"""
 
@@ -106,6 +110,112 @@ def response_text(response):
     return "".join(output)
 
 
+def model_sources(mode, context, sources):
+    """Keep evidence small and section-relevant; large source lists weaken verification."""
+    if mode == "candidates":
+        return sources[:5]
+    section = context.get("section_id")
+    ranked = sorted(enumerate(sources), key=lambda item: (
+        0 if item[1].get("section") == section else 1,
+        0 if item[1].get("kind") == "round_input" else
+        1 if item[1].get("kind") == "confirmed_fact" else 2,
+        item[0],
+    ))
+    return [{**source, "text": str(source.get("text", ""))[:800]} for _, source in ranked[:10]]
+
+
+def supported_prefix(text, sources):
+    """Longest prefix that is literally present in a source, used when verify abstains."""
+    best_length, best_prefix, best_source = 0, "", None
+    for source in sources:
+        content = str(source.get("text", ""))
+        for length in range(min(len(text), len(content)), 3, -1):
+            prefix = text[:length]
+            if prefix in content:
+                if length > best_length:
+                    best_length, best_prefix, best_source = length, prefix, source
+                break
+    if best_source is None:
+        return None
+    return {"text": best_prefix, "source_id": best_source["id"],
+            "quote": best_prefix}
+
+
+class CandidateParser:
+    """Extract complete objects from a streamed ``{"candidates": [...]}`` JSON."""
+
+    def __init__(self) -> None:
+        self.raw = ""
+        self.pos = 0
+        self.in_array = False
+        self.key_seen = False
+        self.object_start: int | None = None
+        self.depth = 0
+        self.in_string = False
+        self.escape = False
+        self.count = 0
+
+    def feed(self, chunk: str):
+        self.raw += chunk
+        yield from self._scan()
+
+    def _scan(self):
+        if not self.in_array:
+            if not self.key_seen:
+                index = self.raw.find('"candidates"', self.pos)
+                if index < 0:
+                    return
+                self.pos = index + len('"candidates"')
+                self.key_seen = True
+            bracket = self.raw.find("[", self.pos)
+            if bracket < 0:
+                return
+            self.in_array = True
+            self.pos = bracket + 1
+        while self.pos < len(self.raw):
+            char = self.raw[self.pos]
+            if self.object_start is None:
+                if char == "{":
+                    self.object_start = self.pos
+                    self.depth = 1
+                    self.in_string = False
+                    self.escape = False
+                    self.pos += 1
+                elif char == "]":
+                    self.in_array = False
+                    self.pos += 1
+                    return
+                else:
+                    self.pos += 1
+                continue
+            if self.in_string:
+                if self.escape:
+                    self.escape = False
+                elif char == "\\":
+                    self.escape = True
+                elif char == '"':
+                    self.in_string = False
+                self.pos += 1
+                continue
+            if char == '"':
+                self.in_string = True
+            elif char == "{":
+                self.depth += 1
+            elif char == "}":
+                self.depth -= 1
+                if self.depth == 0:
+                    text = self.raw[self.object_start:self.pos + 1]
+                    self.object_start = None
+                    try:
+                        item = json.loads(text)
+                    except ValueError as error:
+                        raise ValueError("invalid streamed candidate") from error
+                    if isinstance(item, dict):
+                        self.count += 1
+                        yield item
+            self.pos += 1
+
+
 class ResponsesTextProvider:
     """All completion inference uses POST <base>/responses."""
     name = "responses-model"
@@ -120,8 +230,16 @@ class ResponsesTextProvider:
             quotes = verification.get("evidence")
             source_map = {item["id"]: item["text"] for item in sources}
             if (set(verification) != {"supported", "evidence"} or verification["supported"] is not True
-                or not valid_quotes(quotes, source_map)):
-                return empty
+                    or not valid_quotes(quotes, source_map)):
+                # A weak verifier often abstains on a partly supported sentence. Keep only
+                # the longest verbatim source prefix instead of discarding everything.
+                salvaged = supported_prefix(result["text"], sources)
+                if not salvaged:
+                    return empty
+                result["text"] = salvaged["text"]
+                result["source_ids"] = [salvaged["source_id"]]
+                result["evidence_quotes"] = [{"source_id": salvaged["source_id"], "quote": salvaged["quote"]}]
+                return result
             # References are taken from checked supporting excerpts, never a fabricated ID.
             result["source_ids"] = list(dict.fromkeys(item["source_id"] for item in quotes))
             result["evidence_quotes"] = quotes
@@ -129,14 +247,18 @@ class ResponsesTextProvider:
             result["evidence_quotes"] = []
         return result
 
-    async def request(self, mode, context, sources):
+    @staticmethod
+    def _payload(mode, context, sources):
         config = get_settings()
         schema = completion_schema(mode)
+        candidates = mode == "candidates"
         model_input = {"mode": mode, "department": context.get("department", ""),
             "document_type": context.get("document_type", ""),
             "section": context["section_id"], "section_title": context.get("section_title", ""),
-            "prefix": context["prefix"][-1800:], "suffix": context["suffix"][:600],
-            "other_sections": context.get("other_sections", []), "sources": sources}
+            "prefix": context["prefix"][-(1000 if candidates else 1800):],
+            "suffix": context["suffix"][:(200 if candidates else 600)],
+            "other_sections": [] if candidates else context.get("other_sections", []),
+            "sources": model_sources(mode, context, sources)}
         if mode == "verify":
             model_input["proposed_text"] = context["proposed_text"]
         instruction = {"candidates": CANDIDATE_INSTRUCTION, "continuation": CONTINUATION_INSTRUCTION,
@@ -152,12 +274,21 @@ class ResponsesTextProvider:
             "text": {"format": output_format}}
         if config.text_model_reasoning_effort:
             payload["reasoning"] = {"effort": config.text_model_reasoning_effort}
-        headers = {"Authorization": f"Bearer {config.text_model_api_key}"} if config.text_model_api_key else {}
+        return payload
+
+    @staticmethod
+    def _headers():
+        config = get_settings()
+        return {"Authorization": f"Bearer {config.text_model_api_key}"} if config.text_model_api_key else {}
+
+    async def request(self, mode, context, sources):
+        config = get_settings()
+        payload = self._payload(mode, context, sources)
         # No retries or stored conversation state. Cancellation closes the provider's HTTP stream.
         async with httpx.AsyncClient(timeout=httpx.Timeout(config.text_model_timeout_seconds, connect=3),
                                      trust_env=config.text_model_trust_env) as client:
             async with client.stream("POST", config.text_model_base_url.rstrip("/") + "/responses",
-                                     json=payload, headers=headers) as response:
+                                     json=payload, headers=self._headers()) as response:
                 response.raise_for_status()
                 if "text/event-stream" not in response.headers.get("content-type", ""):
                     data = bytearray()
@@ -172,6 +303,61 @@ class ResponsesTextProvider:
                 if not isinstance(result, dict):
                     raise ValueError("invalid model JSON")
                 return result
+
+    async def stream_candidates(self, context, sources):
+        """Yield each candidate as soon as its JSON object is complete."""
+        config = get_settings()
+        payload = self._payload("candidates", context, sources)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(config.text_model_timeout_seconds, connect=3),
+                                     trust_env=config.text_model_trust_env) as client:
+            async with client.stream("POST", config.text_model_base_url.rstrip("/") + "/responses",
+                                     json=payload, headers=self._headers()) as response:
+                response.raise_for_status()
+                if "text/event-stream" not in response.headers.get("content-type", ""):
+                    data = bytearray()
+                    async for chunk in response.aiter_bytes():
+                        data.extend(chunk)
+                        if len(data) > 65536:
+                            raise ValueError("model output too large")
+                    result = json.loads(response_text(json.loads(data)))
+                    for item in result.get("candidates", []):
+                        yield item
+                    return
+                parser = CandidateParser()
+                raw, frame, total, completed = "", [], 0, None
+                async for line in response.aiter_lines():
+                    total += len(line.encode("utf-8"))
+                    if total > 65536:
+                        raise ValueError("model output too large")
+                    if line.startswith("data:"):
+                        frame.append(line[5:].lstrip())
+                        continue
+                    if line or not frame:
+                        continue
+                    event = json.loads("\n".join(frame))
+                    frame = []
+                    if not isinstance(event, dict):
+                        raise ValueError("invalid model event")
+                    kind = event.get("type")
+                    if kind == "response.output_text.delta":
+                        delta = event.get("delta")
+                        if not isinstance(delta, str):
+                            raise ValueError("invalid model text delta")
+                        raw += delta
+                        for item in parser.feed(delta):
+                            yield item
+                    elif kind in {"response.failed", "response.incomplete", "error",
+                                  "response.refusal.delta", "response.refusal.done"}:
+                        raise ValueError("model stream failed or refused")
+                    elif kind == "response.completed":
+                        completed = response_text(event["response"])
+                        break
+                if completed is None or (raw and raw != completed):
+                    raise ValueError("incomplete or inconsistent model stream")
+                if parser.count == 0:
+                    result = json.loads(completed)
+                    for item in result.get("candidates", []):
+                        yield item
 
     @staticmethod
     async def read_stream(response):

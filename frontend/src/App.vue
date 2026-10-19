@@ -336,7 +336,7 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
     <form @submit.prevent="login"><label>账号<input v-model="username" autocomplete="username" required :disabled="authBusy"></label>
       <label>密码<input v-model="password" type="password" autocomplete="current-password" required :disabled="authBusy"></label>
       <button class="button button-primary" :disabled="authBusy">{{ authBusy ? '正在登录' : '登录' }}</button></form>
-    <p v-if="config?.asr_provider === 'demo'" class="input-footnote">测试账号 doctor · 密码 demo-change-me</p>
+    <p class="input-footnote">调试账号 doctor · 密码 demo-change-me</p>
  <p v-if="debugAdminHint" class="input-footnote">调试模式 · {{ debugAdminHint }}</p>
     <p v-if="message" role="alert">{{ message }}</p>
   </section></div>

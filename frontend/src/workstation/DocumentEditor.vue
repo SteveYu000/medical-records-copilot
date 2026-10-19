@@ -5,6 +5,7 @@ import StarterKit from '@tiptap/starter-kit'
 import { closeHistory, isHistoryTransaction } from '@tiptap/pm/history'
 import { EditorState } from '@tiptap/pm/state'
 import { api, json } from '../api'
+import { acceptCompletion } from '../completion/client'
 import { CompletionCoordinator } from '../completion/coordinator'
 import { GhostExtension, ghostKey } from '../completion/ghost'
 import type { Candidate, ClinicalDocument, CompletionResult, SectionId } from '../completion/types'
@@ -59,6 +60,15 @@ function openDocument(value: ClinicalDocument) {
       // Navigation freezes the visible order, even if the model finishes afterwards.
       if (ranked && activeCandidate.value >= 0) return
       candidateResult.value = value; if (!ranked) activeCandidate.value = -1
+    },
+    candidate: (candidate, event) => {
+      const current = candidateResult.value
+      if (!current || current.request_id !== event.request_id) {
+        candidateResult.value = { ...event, candidates: [candidate] }
+        activeCandidate.value = -1
+      } else if (!(current.candidates ?? []).some(item => item.id === candidate.id)) {
+        candidateResult.value = { ...current, candidates: [...(current.candidates ?? []), candidate] }
+      }
     },
     ghost: value => {
       if (!value?.text) { clearGhost(); return }
@@ -158,11 +168,18 @@ async function accept(result: CompletionResult, text: string, replaceChars: numb
   accepting.value = true
   hint.value = '正在校验并接受建议…'
   try {
-    // Validate the versions at acceptance too; an input made while this waits cancels insertion.
-    await sendFeedback(result.request_id, 'accepted', candidateId)
+    // Validate and record acceptance atomically before stopping the remaining stream.
+    if (candidateId) {
+      const accepted = await acceptCompletion(document.value!.id, result.request_id, candidateId)
+      text = accepted.candidate.text
+      replaceChars = accepted.candidate.replace_chars
+    } else {
+      await sendFeedback(result.request_id, 'accepted', candidateId)
+    }
     if (!coordinator.matches(result) || !editor.value) {
       void sendFeedback(result.request_id, 'undone', candidateId).catch(() => {}); return
     }
+    coordinator.stop(result.request_id)
     clearGhost()
     const { state, view } = editor.value
     // Isolate this insertion from typing history so one undo removes exactly the accepted suggestion.

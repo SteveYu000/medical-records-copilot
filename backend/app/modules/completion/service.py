@@ -8,11 +8,12 @@ import anyio
 import httpx
 from sqlalchemy import select, update
 
+from app.core import db as db_core
 from app.core.config import get_settings
 from app.core.db import insert_if_missing, new_id
 from app.core.errors import fail
 from app.modules.audit.service import audit
-from app.modules.completion import registry
+from app.modules.completion import local_index, registry
 from app.modules.completion.context import build_context
 from app.modules.completion.models import CompletionFeedback, CompletionRun
 from app.modules.documents.service import require_document
@@ -33,6 +34,7 @@ def prepare_inference(db, user, document_id, body, mode):
     started = time.monotonic()
     context, evidence = build_context(db, user, document_id, body)
     context["_started_at"] = started
+    context["actor_id"] = user.id
     context["prompt_version"] = PROMPT_VERSION
     context["model"] = get_settings().text_model_name
     registry.begin(db, user, document_id, mode, context)
@@ -110,14 +112,75 @@ def validated_result(mode, raw, evidence, context):
             "source_snapshot_id": context.get("evidence_snapshot_id")}
 
 
-async def infer(request, context, evidence, mode):
+def _local_candidates(context):
+    if not context.get("actor_id") or not context.get("encounter_id"):
+        return local_index.LocalResult([], False)
+    with db_core.session_factory()() as db:
+        return local_index.candidates(
+            db, actor_id=context["actor_id"], department=context.get("department", ""),
+            section=context["section_id"], encounter_id=context["encounter_id"],
+            prefix=context["prefix"],
+        )
+
+
+def _streamed_candidates(request_id):
+    with db_core.session_factory()() as db:
+        run = db.get(CompletionRun, request_id)
+        return list((run.result or {}).get("candidates", [])) if run else []
+
+
+def _store_streamed_candidate(request_id, candidate):
+    with db_core.session_factory().begin() as db:
+        run = db.get(CompletionRun, request_id)
+        if not run or run.status != "running":
+            return False
+        result = run.result or {}
+        candidates = list(result.get("candidates", []))
+        if any(item.get("id") == candidate.get("id") for item in candidates):
+            return False
+        candidates.append(candidate)
+        run.result = {**result, "candidates": candidates, "status": "ready", "provider": "responses-model"}
+        return True
+
+
+async def _stream_candidate_task(provider, context, evidence, on_candidate):
+    seen, items = set(), []
+    async for raw in provider.stream_candidates(context, evidence):
+        try:
+            validated = validated_result("candidates", {"candidates": [raw]}, evidence, context)
+        except ValueError:
+            continue
+        for candidate in validated.get("candidates", []):
+            key = (candidate["replace_tail"], candidate["text"])
+            if key in seen:
+                continue
+            seen.add(key)
+            items.append(candidate)
+            await on_candidate(candidate)
+    return {"candidates": items}
+
+
+async def infer(request, context, evidence, mode, on_candidate=None):
     request_id = context["request_id"]
     fallback = {"candidates": []} if mode == "candidates" else {"text": "", "fact_ids": [], "source_ids": [], "requires_review": True}
+    config = get_settings()
+    if mode == "candidates" and config.completion_local_enabled:
+        local = await asyncio.to_thread(_local_candidates, context)
+        if local.confident:
+            try:
+                local_answer = validated_result(mode, {"candidates": local.items}, evidence, context)
+            except ValueError:
+                local_answer = fallback
+            if local_answer.get("candidates"):
+                result = {**local_answer, "status": "ready", "provider": "local-trie",
+                          "elapsed_ms": round((time.monotonic() - context["_started_at"]) * 1000)}
+                accepted = await asyncio.to_thread(registry.finish, request_id, "ready", result)
+                return (envelope(context, **result) if accepted
+                        else envelope(context, **fallback, status="cancelled", provider="local-trie"))
     if not context["prefix"].strip():
         result = {**fallback, "status": "empty", "provider": text_provider().name}
         await asyncio.to_thread(registry.finish, request_id, "ready", result)
         return envelope(context, **result)
-    config = get_settings()
     timeout = min(context["remaining_budget_ms"], config.completion_candidate_timeout_ms) / 1000 if mode == "candidates" else config.text_model_timeout_seconds
     deadline = context.get("_started_at", time.monotonic()) + timeout
     slot = None
@@ -129,7 +192,10 @@ async def infer(request, context, evidence, mode):
         if slot is None:
             status = "busy"
         else:
-            task = asyncio.create_task(provider.generate(mode, context, evidence))
+            if mode == "candidates" and on_candidate and hasattr(provider, "stream_candidates"):
+                task = asyncio.create_task(_stream_candidate_task(provider, context, evidence, on_candidate))
+            else:
+                task = asyncio.create_task(provider.generate(mode, context, evidence))
             while True:
                 if time.monotonic() >= deadline:
                     status = "timeout"
@@ -171,6 +237,10 @@ async def infer(request, context, evidence, mode):
         return envelope(context, **fallback, status=status, provider=provider.name)
     if mode == "candidates" and status in {"ready", "empty"} and time.monotonic() >= deadline:
         status = "timeout"
+    if mode == "candidates" and on_candidate and status in {"timeout", "unavailable"}:
+        partial = await asyncio.to_thread(_streamed_candidates, request_id)
+        if partial:
+            answer, status = {"candidates": partial}, "ready"
     if status not in {"ready", "empty"}:
         answer = fallback
     result = {**answer, "status": status, "provider": provider.name,
@@ -195,6 +265,104 @@ async def continuation_stream(request, context, options):
             if not task.done():
                 task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+
+async def candidate_stream(request, context, options):
+    def line(value):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":")) + "\n"
+    request_id = context["request_id"]
+    queue: asyncio.Queue = asyncio.Queue()
+    visible: list[dict] = []
+
+    async def on_candidate(candidate):
+        if await asyncio.to_thread(_store_streamed_candidate, request_id, candidate):
+            queue.put_nowait(candidate)
+
+    yield line(envelope(context, event="status", status="generating"))
+    task = asyncio.create_task(infer(request, context, options, "candidates", on_candidate=on_candidate))
+    last_status = time.monotonic()
+    try:
+        while True:
+            if task.done() and queue.empty():
+                break
+            try:
+                candidate = await asyncio.wait_for(queue.get(), timeout=0.25)
+            except asyncio.TimeoutError:
+                if await request.is_disconnected():
+                    return
+                if await asyncio.to_thread(registry.accepted, request_id):
+                    yield line(envelope(context, status="accepted", provider="responses-model", event="result"))
+                    return
+                if not task.done() and time.monotonic() - last_status >= 5:
+                    last_status = time.monotonic()
+                    yield line(envelope(context, event="status", status="generating"))
+                continue
+            if await request.is_disconnected():
+                return
+            if await asyncio.to_thread(registry.accepted, request_id):
+                yield line(envelope(context, status="accepted", provider="responses-model", event="result"))
+                return
+            visible.append(candidate)
+            yield line({**envelope(context, event="candidate"), "candidate": candidate})
+        try:
+            result = task.result()
+        except (asyncio.CancelledError, Exception):
+            if await asyncio.to_thread(registry.accepted, request_id):
+                yield line(envelope(context, status="accepted", provider="responses-model", event="result"))
+                return
+            raise
+        if visible:
+            result = {**result, "candidates": visible}
+        else:
+            for candidate in result.get("candidates") or []:
+                visible.append(candidate)
+                yield line({**envelope(context, event="candidate"), "candidate": candidate})
+        if await asyncio.to_thread(registry.accepted, request_id):
+            yield line(envelope(context, status="accepted", provider="responses-model", event="result"))
+            return
+        yield line({**result, "event": "result"})
+    finally:
+        with anyio.CancelScope(shield=True):
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
+def _run_candidate(run, candidate_id):
+    return next((candidate for candidate in (run.result or {}).get("candidates", [])
+                 if candidate.get("id") == candidate_id), None)
+
+
+def _remember_candidate(db, run, candidate, action):
+    context = run.context or {}
+    if run.mode != "candidates" or not candidate or not context.get("actor_id") or not context.get("encounter_id"):
+        return
+    local_index.remember(
+        db, actor_id=context["actor_id"], department=context.get("department", ""),
+        section=context.get("section_id", ""), encounter_id=context["encounter_id"],
+        prefix=context.get("prefix", ""), candidate=candidate, action=action,
+    )
+
+
+def accept_candidate(db, user, document_id, request_id, candidate_id):
+    run = require_run(db, user, document_id, request_id)
+    if run.mode != "candidates":
+        fail(422, "该请求不是候选词")
+    if run.status not in {"running", "ready"} or not registry.valid(db, run, allow_ready=True):
+        fail(409, "该补全已过期，不能接受")
+    candidate = _run_candidate(run, candidate_id)
+    if candidate is None:
+        fail(422, "候选词不在本次返回结果中")
+    run.status = "ready"
+    run.result = {**(run.result or {}), "accepted_candidate_id": candidate_id}
+    inserted = insert_if_missing(db, CompletionFeedback, {"id": new_id(),
+        "request_id": run.id, "action": "accepted", "candidate_id": candidate_id},
+        ["request_id", "action", "candidate_id"])
+    if inserted.rowcount == 1:
+        _remember_candidate(db, run, candidate, "accepted")
+        audit(db, user.id, "completion_feedback", "completion", run.id,
+              feedback_action="accepted", candidate_id=candidate_id, document_id=document_id)
+    return {"request_id": run.id, "candidate": candidate}
 
 
 def cancel_session(db, user, document_id, body):
@@ -232,11 +400,17 @@ def feedback(db, user, document_id, request_id, body):
         CompletionFeedback.request_id == run.id, CompletionFeedback.action == "accepted",
         CompletionFeedback.candidate_id == body.candidate_id)):
         fail(409, "尚未接受此补全")
+    candidate = _run_candidate(run, body.candidate_id) if run.mode == "candidates" else None
     inserted = insert_if_missing(db, CompletionFeedback, {"id": new_id(),
         "request_id": run.id, "action": body.action, "candidate_id": body.candidate_id},
         ["request_id", "action", "candidate_id"])
     if inserted.rowcount != 1:
         return {"ok": True}
+    if body.action == "accepted" and candidate:
+        run.result = {**(run.result or {}), "accepted_candidate_id": candidate["id"]}
+    if body.action in {"undone", "modified"} and (run.result or {}).get("accepted_candidate_id") == body.candidate_id:
+        run.result = {key: value for key, value in (run.result or {}).items() if key != "accepted_candidate_id"}
+    _remember_candidate(db, run, candidate, body.action)
     audit(db, user.id, "completion_feedback", "completion", run.id,
           feedback_action=body.action, candidate_id=body.candidate_id, document_id=document_id)
     return {"ok": True}

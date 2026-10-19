@@ -30,7 +30,8 @@ export interface Context {
 export interface RequestContext extends Context { request_id: string; remaining_budget_ms: number }
 export interface Candidate { id: string; text: string; replace_chars: number; replace_tail?: string; mutual_group: string | null; fact_ids: string[]; source_ids?: string[] }
 export interface CompletionResult extends Context {
-  request_id: string; status: string; provider: string; candidates?: Candidate[]; text?: string; fact_ids?: string[];
+  request_id: string; status: string; provider: string; candidates?: Candidate[]; candidate?: Candidate;
+  text?: string; fact_ids?: string[];
   requires_review?: boolean; source_ids?: string[]; event?: string;
   evidence_quotes?: { source_id: string; quote: string }[];
 }

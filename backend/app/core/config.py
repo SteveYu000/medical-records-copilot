@@ -51,6 +51,16 @@ class Settings(BaseSettings):
     text_model_output_format: str = "json_schema"
     text_model_trust_env: bool = False
     completion_candidate_timeout_ms: int = 3000
+    completion_local_enabled: bool = True
+    completion_stream_enabled: bool = True
+    completion_memory_min_accepts: int = 3
+    completion_memory_confidence: float = 0.45
+    completion_memory_context_chars: int = 24
+    completion_memory_cache_seconds: int = 30
+    completion_corpus_enabled: bool = True
+    completion_corpus_path: str = "data/completion_corpus.json"
+    completion_corpus_min_count: int = 8
+    completion_corpus_confidence: float = 0.35
     pdf_retrieval_url: str = ""
     cache_enabled: bool = True
     knowledge_cache_ttl_seconds: int = 300
@@ -112,6 +122,18 @@ class Settings(BaseSettings):
             raise ValueError("Invalid text model timeout or concurrency")
         if not 1 <= self.completion_candidate_timeout_ms <= 3000:
             raise ValueError("Invalid completion deadline")
+        if not 1 <= self.completion_memory_min_accepts <= 100:
+            raise ValueError("Invalid completion memory minimum accepts")
+        if not 0 <= self.completion_memory_confidence <= 1:
+            raise ValueError("Invalid completion memory confidence")
+        if not 4 <= self.completion_memory_context_chars <= 120:
+            raise ValueError("Invalid completion memory context size")
+        if not 1 <= self.completion_memory_cache_seconds <= 3600:
+            raise ValueError("Invalid completion memory cache seconds")
+        if not 1 <= self.completion_corpus_min_count <= 1000:
+            raise ValueError("Invalid completion corpus minimum count")
+        if not 0 <= self.completion_corpus_confidence <= 1:
+            raise ValueError("Invalid completion corpus confidence")
         if self.text_model_provider == "http" and (not self.text_model_name or not self.text_model_base_url.startswith(("http://", "https://"))):
             raise ValueError("HTTP text model requires a base URL and model name")
         if not 30 <= self.review_interval_seconds <= 86400:

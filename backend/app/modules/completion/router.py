@@ -4,7 +4,7 @@ from starlette.concurrency import run_in_threadpool
 
 from app.core.db import get_db
 from app.modules.completion import service
-from app.modules.completion.schemas import CancelInput, CompletionContext, FeedbackInput
+from app.modules.completion.schemas import AcceptInput, CancelInput, CompletionContext, FeedbackInput
 from app.modules.identity.service import current_user
 
 router = APIRouter(tags=["completion"])
@@ -23,6 +23,14 @@ async def candidates(document_id: str, body: CompletionContext, request: Request
     return await service.infer(request, context, options, "candidates")
 
 
+@router.post("/documents/{document_id}/completion/candidates/stream")
+def candidates_stream(document_id: str, body: CompletionContext, request: Request,
+                      user=Depends(current_user), db=Depends(get_db, scope="function")):
+    context, options = service.prepare_inference(db, user, document_id, body, "candidates")
+    return StreamingResponse(service.candidate_stream(request, context, options), media_type="application/x-ndjson",
+                             headers={"X-Accel-Buffering": "no", "Cache-Control": "private, no-store"})
+
+
 @router.post("/documents/{document_id}/completion/continuation")
 def continuation(document_id: str, body: CompletionContext, request: Request,
                  user=Depends(current_user), db=Depends(get_db, scope="function")):
@@ -39,6 +47,12 @@ def cancel(document_id: str, body: CancelInput, user=Depends(current_user), db=D
 @router.delete("/documents/{document_id}/completion/{request_id}")
 def cancel_request(document_id: str, request_id: str, user=Depends(current_user), db=Depends(get_db, scope="function")):
     return service.cancel_run(db, user, document_id, request_id)
+
+
+@router.post("/documents/{document_id}/completion/{request_id}/accept")
+def accept(document_id: str, request_id: str, body: AcceptInput,
+           user=Depends(current_user), db=Depends(get_db, scope="function")):
+    return service.accept_candidate(db, user, document_id, request_id, body.candidate_id)
 
 
 @router.post("/documents/{document_id}/completion/{request_id}/feedback")
