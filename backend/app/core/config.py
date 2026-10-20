@@ -81,6 +81,8 @@ class Settings(BaseSettings):
     reasonableness_web_proxy: str = ""  # 可选，如 http://user:pass@host:port
     reasonableness_web_cache_file: str = ""  # 默认 data/web_description_cache.json
     reasonableness_web_max_entities: int = 10
+    # 神外关键查体前后对照（意识/GCS、瞳孔、肌力）与少量主动核对
+    exam_comparison_enabled: bool = True
     # 影像输入：通过视觉模型的 chat/completions 接口生成所见与印象。
     radar_base_url: str = ""
     radar_model_name: str = ""  # 留空则取 TEXT_MODEL_NAME

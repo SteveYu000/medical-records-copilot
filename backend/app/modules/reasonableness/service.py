@@ -26,7 +26,7 @@ from app.modules.documents.service import require_document
 from app.modules.history import service as history_service
 from app.modules.knowledge import service as knowledge
 from app.modules.patients.models import Encounter
-from app.modules.reasonableness import evidence_graph, prompts, retrieval, scoring, web_search
+from app.modules.reasonableness import evidence_graph, exam_comparison, prompts, retrieval, scoring, web_search
 from app.modules.reasonableness.models import (
     ReasonablenessFinding,
     ReasonablenessGuideline,
@@ -250,6 +250,7 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
         ReasonablenessRun.state_version == document.revision))
     if existing and not force:
         return build_view(db, existing)
+    previous_comparison = existing.exam_comparison if existing else None
     if existing:
         # 同一版本重算：先移除旧结果，避免唯一约束冲突（document_id, state_version）。
         for model in (ReasonablenessFinding, ReasonablenessGuideline, ReasonablenessTerm):
@@ -259,10 +260,31 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
 
     encounter = db.get(Encounter, document.encounter_id)
     current_text = _document_text(document)
-    history_text = history_service.history_text(db, encounter)
+    baseline_status = "ok"
+    try:
+        history_bundle = history_service.history_bundle(db, encounter)
+        history_text = history_bundle["text"]
+    except Exception as exc:  # noqa: BLE001 - 历史读取失败按不可用降级
+        log.warning("读取既往病历失败：%s", exc)
+        history_bundle = {"items": []}
+        history_text = ""
+        baseline_status = "unavailable"
     facts = list(db.scalars(select(ClinicalFact).where(
         ClinicalFact.encounter_id == document.encounter_id)))
     fact_dicts = [{"id": f.id, "statement": f.statement, "status": f.status} for f in facts]
+    comparison = None
+    if settings.exam_comparison_enabled:
+        try:
+            baseline_docs = exam_comparison.same_encounter_baseline(db, document)
+            baseline_docs += list(history_bundle.get("items", []))
+            comparison = exam_comparison.build(
+                current_text=current_text, current_facts=facts,
+                baseline_docs=baseline_docs, baseline_status=baseline_status,
+                current_document=document)
+            comparison = _carry_question_state(comparison, previous_comparison)
+        except Exception as exc:  # noqa: BLE001 - 对照失败不阻断审查
+            log.warning("关键查体对照生成失败：%s", exc)
+            comparison = {"status": "unavailable", "items": [], "questions": []}
 
     integrated = _integrate(current_text, history_text)
     current_joined = "\n".join(f["text"] for f in integrated.get("facts", []) if f.get("kind") == "current") or current_text
@@ -323,7 +345,8 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
                             state_version=document.revision, total_score=total_score, grade=grade,
                             factor_scores=factors, evidence_graph=graph, degraded=bool(reasons),
                             degrade_reason=",".join(reasons) or None,
-                            model_id=settings.text_model_name or None, scored_at=time.time())
+                            model_id=settings.text_model_name or None, scored_at=time.time(),
+                            exam_comparison=comparison)
     db.add(run)
     db.flush()
     for term in terms:
@@ -488,6 +511,7 @@ def build_view(db, run: ReasonablenessRun) -> dict:
                 "web_search_enabled": bool(settings.reasonableness_web_enable),
             },
             "terms": term_rows, "guidelines": guideline_rows, "findings": finding_rows,
+            "exam_comparison": run.exam_comparison,
             "evidence_graph": graph}
 
 
@@ -498,6 +522,48 @@ def _rows(items):
         data.pop("run_id", None)
         view.append(data)
     return view
+
+
+def _carry_question_state(comparison: dict | None, previous: dict | None) -> dict | None:
+    """同一 state_version 强制重算时，继承上次的“暂不处理/已补充”状态。"""
+    if not comparison or not previous:
+        return comparison
+    prior = {
+        item.get("target"): item
+        for item in previous.get("questions", [])
+        if item.get("status") in ("deferred", "supplemented")
+    }
+    for question in comparison.get("questions", []):
+        old = prior.get(question.get("target"))
+        if not old:
+            continue
+        question["status"] = old["status"]
+        if old.get("note"):
+            question["note"] = old["note"]
+    return comparison
+
+
+def decide_question(db, user, run_id: str, target: str, status: str, note: str | None = None) -> dict:
+    from app.core.errors import fail
+    run = db.get(ReasonablenessRun, run_id)
+    if not run:
+        fail(404, "审查记录不存在")
+    require_document(db, user, run.document_id)
+    data = dict(run.exam_comparison or {})
+    questions = [dict(item) for item in data.get("questions", [])]
+    selected = next((item for item in questions
+                     if item.get("target") == target or item.get("id") == target), None)
+    if not selected:
+        fail(404, "核对问题不存在")
+    selected["status"] = status
+    if note:
+        selected["note"] = note.strip()[:500]
+    data["questions"] = questions
+    run.exam_comparison = data
+    audit(db, user.id, "reasonableness_question_decided", "reasonableness_run", run.id,
+          target=target, status=status)
+    db.flush()
+    return data
 
 
 def run_for_user(db, user, document_id: str, *, force: bool = False) -> dict:

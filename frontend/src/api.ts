@@ -81,6 +81,25 @@ export interface EvidenceGraphNode {
 export interface EvidenceGraphEdge { from: string; to: string; relation: string; label: string }
 export interface EvidenceGraph { mode: 'ai' | 'rule'; summary: string; nodes: EvidenceGraphNode[]; edges: EvidenceGraphEdge[] }
 
+export interface ExamSource { kind: string; ref: string; quote: string; label: string }
+export interface ExamValue {
+  status: 'recorded' | 'not_recorded' | 'unable_to_assess' | 'unrecognized' | 'no_baseline' | 'unavailable';
+  value: string | null; detail: string | null; recorded_at: number | null;
+  source: ExamSource | null; unable: boolean;
+}
+export interface ExamComparisonItem {
+  key: string; label: string; priority: string;
+  current: ExamValue; previous: ExamValue; trend: string;
+}
+export interface ExamQuestion {
+  id: string; code: string; priority: string; target: string; question: string;
+  options: string[]; source_refs: ExamSource[]; status: string; note?: string;
+}
+export interface ExamComparison {
+  status: 'ready' | 'degraded' | 'unavailable';
+  items: ExamComparisonItem[]; questions: ExamQuestion[];
+}
+
 export interface FactorScore { factor: string; score: number; reason: string }
 export interface ReasonablenessRun {
   id: string; encounter_id: string; document_id: string; state_version: number; total_score: number;
@@ -88,6 +107,7 @@ export interface ReasonablenessRun {
   no_evidence?: boolean;
   model_id: string | null; scored_at: number; terms: ReasonablenessTerm[];
   guidelines: ReasonablenessGuideline[]; findings: ReasonablenessFinding[];
+  exam_comparison?: ExamComparison | null;
   evidence_graph?: EvidenceGraph;
   provenance?: {
     findings_engine: string; finding_sources: Record<string, number>; guideline_sources: Record<string, number>;
@@ -102,6 +122,9 @@ export const runReasonableness = (documentId: string) =>
   api<ReasonablenessRun>('/documents/' + documentId + '/reasonableness', { method: 'POST' }, 120000)
 export const decideReasonablenessFinding = (findingId: string, status: string) =>
   api<ReasonablenessFinding>('/reasonableness/findings/' + findingId, json('PATCH', { review_status: status }))
+export const decideReasonablenessQuestion = (runId: string, target: string, status: string, note?: string) =>
+  api<ExamComparison>('/reasonableness/runs/' + runId + '/questions/' + encodeURIComponent(target),
+    json('PATCH', { status, note }))
 
 export interface ImagingStudy {
   id: string; encounter_id: string; kind: string; filename: string; model_id: string | null;

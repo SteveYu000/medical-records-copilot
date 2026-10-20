@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
-  decideReasonablenessFinding, getReasonableness, runReasonableness,
+  decideReasonablenessFinding, decideReasonablenessQuestion, getReasonableness, runReasonableness,
   type EvidenceGraphEdge, type EvidenceGraphNode,
+  type ExamComparisonItem, type ExamQuestion,
   type ReasonablenessFinding, type ReasonablenessGuideline, type ReasonablenessRun,
 } from '../api'
 import type { ClinicalDocument } from '../completion/types'
@@ -142,6 +143,54 @@ async function decide(item: ReasonablenessFinding, status: string) {
   } catch (caught) { error.value = (caught as Error).message }
 }
 
+const exam = computed(() => run.value?.exam_comparison ?? null)
+const expandedSource = ref('')
+const supplementTarget = ref('')
+const supplementText = ref('')
+const stateLabels: Record<string, string> = {
+  recorded: '已记录', not_recorded: '本次未记录', unable_to_assess: '无法评估',
+  unrecognized: '未识别，请核对', no_baseline: '无历史记录', unavailable: '历史未获取',
+}
+function examValue(item: ExamComparisonItem, side: 'current' | 'previous') {
+  const value = item[side]
+  if (side === 'current') {
+    if (value.status === 'not_recorded') return '本次未记录'
+    if (value.status === 'unable_to_assess') return value.value || '无法评估'
+    if (value.status === 'unrecognized') return '未识别，请核对'
+  } else {
+    if (value.status === 'no_baseline') return '无历史记录'
+    if (value.status === 'unavailable') return '历史未获取'
+  }
+  return [value.value, value.detail].filter(Boolean).join(' · ') || '—'
+}
+function examSource(item: ExamComparisonItem, side: 'current' | 'previous') {
+  const value = item[side]
+  if (!value.source) return ''
+  const time = value.recorded_at ? new Date(value.recorded_at * 1000).toLocaleString('zh-CN') : ''
+  return [value.source.label, time, value.source.quote].filter(Boolean).join(' · ')
+}
+function toggleExamSource(item: ExamComparisonItem, side: 'current' | 'previous') {
+  const text = examSource(item, side)
+  expandedSource.value = expandedSource.value === text ? '' : text
+}
+async function decideQuestion(question: ExamQuestion, status: string, note?: string) {
+  if (!run.value) return
+  try {
+    const saved = await decideReasonablenessQuestion(run.value.id, question.target, status, note)
+    run.value.exam_comparison = saved
+    if (status !== 'open') { supplementTarget.value = ''; supplementText.value = '' }
+  } catch (caught) { error.value = (caught as Error).message }
+}
+function startSupplement(question: ExamQuestion) {
+  supplementTarget.value = question.target
+  supplementText.value = question.note || ''
+}
+async function saveSupplement(question: ExamQuestion) {
+  const note = supplementText.value.trim()
+  if (!note) return
+  await decideQuestion(question, 'supplemented', note)
+}
+
 function escapeHtml(value: string) {
   return (value ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string))
 }
@@ -236,6 +285,53 @@ defineExpose({ execute })
       </div>
     </section>
 
+    <!-- 关键查体对照 -->
+    <section v-if="exam && exam.items.length" class="exam-compare">
+      <div class="section-heading"><h3>神外关键查体对照</h3>
+        <span class="badge" :class="exam.status === 'ready' ? 'badge-mint' : 'badge-neutral'">
+          {{ exam.status === 'ready' ? '已生成' : '部分降级' }}</span></div>
+      <table class="exam-table">
+        <thead><tr><th>项目</th><th>上次</th><th>本次</th><th>趋势</th></tr></thead>
+        <tbody>
+          <tr v-for="item in exam.items" :key="item.key">
+            <td>{{ item.label }}</td>
+            <td>
+              <span class="exam-value" :class="'exam-' + item.previous.status">{{ examValue(item, 'previous') }}</span>
+              <button v-if="item.previous.source" class="text-button" @click="toggleExamSource(item, 'previous')">来源</button>
+            </td>
+            <td>
+              <span class="exam-value" :class="'exam-' + item.current.status"
+                    :title="stateLabels[item.current.status]">{{ examValue(item, 'current') }}</span>
+              <button v-if="item.current.source" class="text-button" @click="toggleExamSource(item, 'current')">来源</button>
+            </td>
+            <td><span class="exam-trend">{{ item.trend }}</span></td>
+          </tr>
+        </tbody>
+      </table>
+      <p v-if="expandedSource" class="exam-quote">{{ expandedSource }}</p>
+      <div v-if="exam.questions.length" class="exam-questions">
+        <h4>需要核对（最多 3 条）</h4>
+        <article v-for="question in exam.questions" :key="question.target"
+                 class="exam-question" :class="{ handled: question.status !== 'open' }">
+          <p>{{ question.question }}</p>
+          <div v-if="question.status === 'open'" class="exam-actions">
+            <button class="text-button" @click="startSupplement(question)">补充</button>
+            <button class="text-button" @click="decideQuestion(question, 'deferred')">暂不处理</button>
+          </div>
+          <p v-else class="muted">已{{ question.status === 'deferred' ? '暂不处理' : '补充' }}<template
+            v-if="question.note">：{{ question.note }}</template>
+            <button class="text-button" @click="decideQuestion(question, 'open')">重新打开</button></p>
+          <div v-if="supplementTarget === question.target" class="exam-supplement">
+            <textarea v-model="supplementText" rows="2" placeholder="记录补充说明（不会自动改写病历）"></textarea>
+            <div class="exam-actions">
+              <button class="text-button" @click="saveSupplement(question)">保存补充</button>
+              <button class="text-button" @click="supplementTarget = ''">取消</button>
+            </div>
+          </div>
+        </article>
+      </div>
+    </section>
+
     <!-- 分级提示 -->
     <section class="reason-findings">
       <article v-for="item in run?.findings ?? []" :key="item.id" class="reason-finding" :class="'sev-' + item.severity">
@@ -327,6 +423,24 @@ defineExpose({ execute })
 .reason-terms { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 13px; margin: 4px 0; }
 .reason-chip { background: #eef3ff; color: #2f6fed; border-radius: 10px; padding: 1px 8px; font-size: 12px; }
 .reason-chip.negated { background: #f2f2f2; color: #8a8f98; text-decoration: line-through; }
+.exam-compare { border: 1px solid var(--line, #e3e3e3); border-radius: 8px; padding: 8px 10px; }
+.exam-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.exam-table th, .exam-table td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #eef1f5; vertical-align: top; }
+.exam-table th { color: #6b7480; font-weight: 600; }
+.exam-value.exam-not_recorded { color: #b8860b; }
+.exam-value.exam-unrecognized { color: #c77c02; font-weight: 600; }
+.exam-value.exam-unable_to_assess { color: #2e6da4; }
+.exam-value.exam-no_baseline, .exam-value.exam-unavailable { color: #8a8f98; }
+.exam-trend { color: #4b5563; }
+.exam-quote { margin: 6px 0 0; padding: 6px 8px; background: #f7f8fa; border-radius: 6px; font-size: 12px; line-height: 1.5; }
+.exam-questions { margin-top: 10px; border-top: 1px dashed #e3e7ed; padding-top: 8px; }
+.exam-questions h4 { margin: 0 0 6px; font-size: 13px; }
+.exam-question { border: 1px solid #f0e2c8; background: #fffdf7; border-radius: 6px; padding: 7px 9px; margin-bottom: 6px; }
+.exam-question.handled { background: #f7f8fa; border-color: #e3e7ed; }
+.exam-question p { margin: 0 0 4px; line-height: 1.5; }
+.exam-actions { display: flex; gap: 10px; }
+.exam-supplement { margin-top: 6px; }
+.exam-supplement textarea { width: 100%; box-sizing: border-box; margin-bottom: 4px; }
 /* 病名/RAG 命中为「信息性」高亮（非错误）；仅 red-hit 代表高度错误嫌疑 */
 :deep(.term-hit) { background: #e8f0ff; color: #1c43c6; border-radius: 3px; padding: 0 2px; }
 :deep(.rag-hit) { background: #fff4d6; color: #8a6d3b; border-radius: 3px; padding: 0 2px; }

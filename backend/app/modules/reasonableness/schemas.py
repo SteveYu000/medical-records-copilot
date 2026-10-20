@@ -77,6 +77,7 @@ class ReviewRunView(BaseModel):
     findings: list[FindingView] = Field(default_factory=list)
     evidence_graph: dict | None = None
     provenance: dict | None = None
+    exam_comparison: dict | None = None
 
 
 FactorName = Literal["timeline", "completeness", "triad_consistency",
@@ -85,3 +86,8 @@ FactorName = Literal["timeline", "completeness", "triad_consistency",
 
 class FindingDecisionInput(BaseModel):
     review_status: Literal["acknowledged", "not_applicable", "open"] = "acknowledged"
+
+
+class QuestionDecisionInput(BaseModel):
+    status: Literal["deferred", "open", "supplemented"] = "deferred"
+    note: str | None = None

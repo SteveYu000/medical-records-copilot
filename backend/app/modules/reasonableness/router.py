@@ -4,7 +4,7 @@ from app.core.db import get_db
 from app.modules.identity.models import User
 from app.modules.identity.service import current_user
 from app.modules.reasonableness import service
-from app.modules.reasonableness.schemas import FindingDecisionInput, ReviewRunView
+from app.modules.reasonableness.schemas import FindingDecisionInput, QuestionDecisionInput, ReviewRunView
 
 router = APIRouter(tags=["reasonableness"])
 
@@ -33,3 +33,10 @@ def decide(finding_id: str, body: FindingDecisionInput, user: User = Depends(cur
            db=Depends(get_db, scope="function")):
     """医生标注「已知情/不适用」（留痕，不改变病历文本）。"""
     return service.decide_finding(db, user, finding_id, body.review_status)
+
+
+@router.patch("/reasonableness/runs/{run_id}/questions/{target}")
+def decide_question(run_id: str, target: str, body: QuestionDecisionInput,
+                    user: User = Depends(current_user), db=Depends(get_db, scope="function")):
+    """记录核对问题的“暂不处理/补充”状态（不改变病历文本）。"""
+    return service.decide_question(db, user, run_id, target, body.status, body.note)

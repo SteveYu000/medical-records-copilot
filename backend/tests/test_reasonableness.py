@@ -43,6 +43,42 @@ def test_reasonableness_review_runs_without_model(client, environment):
     assert latest["id"] == result["id"]
 
 
+def test_review_returns_exam_comparison(client, environment):
+    document_id = _seed_document(
+        environment,
+        text="查体：神志清，GCS 12分（E3V3M6），左侧瞳孔3.5mm，对光反射迟钝，右上肢肌力Ⅲ级。")
+
+    result = client.post(f"/api/documents/{document_id}/reasonableness").json()
+
+    comparison = result["exam_comparison"]
+    assert comparison["status"] in {"ready", "degraded"}
+    keys = {item["key"] for item in comparison["items"]}
+    assert {"gcs.total", "pupil.left.size", "limb.right.upper"} <= keys
+    gcs = next(item for item in comparison["items"] if item["key"] == "gcs.total")
+    assert gcs["current"]["status"] == "recorded"
+    assert gcs["current"]["source"]["kind"] == "current"
+    assert len(comparison["questions"]) <= 3
+
+
+def test_question_decision_is_persisted(client, environment):
+    document_id = _seed_document(environment, text="查体：瞳孔3.5mm，对光反射迟钝。")
+
+    result = client.post(f"/api/documents/{document_id}/reasonableness").json()
+    comparison = result["exam_comparison"]
+    question = next(item for item in comparison["questions"] if item["target"] == "pupil.size")
+
+    saved = client.patch(
+        f"/api/reasonableness/runs/{result['id']}/questions/{question['target']}",
+        json={"status": "deferred", "note": "已知情"}).json()
+    updated = next(item for item in saved["questions"] if item["target"] == "pupil.size")
+    assert updated["status"] == "deferred"
+    assert updated["note"] == "已知情"
+
+    latest = client.get(f"/api/documents/{document_id}/reasonableness").json()
+    persisted = next(item for item in latest["exam_comparison"]["questions"] if item["target"] == "pupil.size")
+    assert persisted["status"] == "deferred"
+
+
 def test_web_supplement_keeps_web_evidence():
     web = [{"parent_chunk_id": "web:Castleman", "relevance": 0.7}]
     local = [{"parent_chunk_id": "local:1", "relevance": 1.0},
