@@ -79,16 +79,10 @@ def result_line(response):
     return [json.loads(line) for line in response.text.splitlines() if line][-1]
 
 
-def test_model_generates_novel_candidates_without_a_dictionary(client, model, monkeypatch):
-    from app.modules.terminology import service as terms
-
-    def forbidden(*args, **kwargs):
-        pytest.fail("Completion accessed the internal term list")
-    monkeypatch.setattr(terms, "candidates", forbidden)
-    monkeypatch.setattr(terms, "version", forbidden)
+def test_model_generates_novel_candidates_without_a_dictionary(client, model):
     _, doc, _, body = workbench(client, False)
     model.answer = {"candidates": [{"text": "布鲁津斯基征", "replace_tail": "布鲁", "source_ids": []}]}
-    body.update(prefix="体温38.5℃，布鲁", term_version=99999)
+    body.update(prefix="体温38.5℃，布鲁")
     root = f"/api/documents/{doc['id']}/completion"
     result = client.post(root + "/candidates", json=body)
     assert result.status_code == 200, result.text
@@ -97,7 +91,7 @@ def test_model_generates_novel_candidates_without_a_dictionary(client, model, mo
     candidate = value["candidates"][0]
     assert candidate["text"] == "布鲁津斯基征" and candidate["replace_chars"] == 2
     assert candidate["fact_ids"] == [] and candidate["requires_review"] is True
-    assert "selected" not in value and "term_version" not in value
+    assert "selected" not in value
     assert len(model.calls) == 1 and not model.calls[0][2]
     assert client.post(root + f"/{body['request_id']}/feedback",
                        json={"action": "accepted", "candidate_id": candidate["id"]}).status_code == 200
@@ -364,18 +358,23 @@ def test_transcript_confirmation_only_creates_pending_facts_with_evidence(client
     saved = client.put(root, json={"expected_revision": 0, "text": "神志清楚。右上肢肌力3级。", "decisions": []})
     assert saved.status_code == 200, saved.text
     review = saved.json()
-    extraction = f"/api/rounds/{recording['round_id']}/fact-extractions"
-    body = {"revision_id": review["revision_id"]}
-    assert client.post(extraction, json=body).status_code == 409
+    doc = client.post(f"/api/encounters/{recording['encounter_id']}/documents", json={
+        "client_key": "transcript-facts", "round_id": recording["round_id"]}).json()
+    extraction = f"/api/documents/{doc['id']}/organize"
+    body = {"expected_revision": 0, "expected_input_revision": 0, "request_key": "transcript-facts"}
+    assert client.post(extraction, json=body).status_code == 422
     confirmed = client.post(f"/api/transcripts/{transcript['id']}/confirm", json={"revision_id": review["revision_id"],
         "acknowledged_change_ids": [change["id"] for change in review["changes"]]})
     assert confirmed.status_code == 200, confirmed.text
     first = client.post(extraction, json=body)
     assert first.status_code == 200, first.text
-    facts = first.json()["items"]
+    ids = first.json()["generation"]["fact_ids"]
+    found = client.get(f"/api/encounters/{recording['encounter_id']}/facts").json()["items"]
+    by_id = {fact["id"]: fact for fact in found}
+    facts = [by_id[key] for key in ids]
     assert [fact["statement"] for fact in facts] == ["神志清楚。", "右上肢肌力3级。"]
     assert all(fact["status"] == "pending" and fact["source"]["recording_id"] == recording["id"] for fact in facts)
-    assert {f["id"] for f in client.post(extraction, json=body).json()["items"]} == {f["id"] for f in facts}
+    assert client.post(extraction, json=body).json()["generation"]["fact_ids"] == ids
 
 
 
@@ -447,9 +446,14 @@ def test_local_memory_is_scoped_to_one_encounter(environment):
     assert other.items == []
 
 
-def test_guideline_corpus_feeds_the_local_trie(environment, monkeypatch):
+def test_guideline_corpus_feeds_the_local_trie(environment, monkeypatch, tmp_path):
     settings = get_settings()
     monkeypatch.setattr(settings, "completion_corpus_enabled", True)
+    corpus = tmp_path / "guideline-phrases.json"
+    corpus.write_text(json.dumps({"vocab": [{"text": "肌"}],
+                                  "phrases": [{"tokens": ["肌", "力"], "count": 40}]}), encoding="utf-8")
+    monkeypatch.setattr(settings, "completion_corpus_path", str(corpus))
+    monkeypatch.setattr(local_index, "_global", local_index._GlobalIndex())
     with environment() as db:
         value = local_index.candidates(db, actor_id="corpus-test", department="神经外科",
                                        section="objective", encounter_id="corpus-encounter",

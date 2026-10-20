@@ -6,19 +6,17 @@ test('paper sections use model candidates, referenced continuation and cancel st
   const requestedSections: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   page.on('request', request => {
-    if (request.url().endsWith('/completion/candidates')) requestedSections.push(request.postDataJSON().section_id)
+    if (request.url().includes('/completion/candidates')) requestedSections.push(request.postDataJSON().section_id)
   })
   await page.goto('/')
   await page.getByLabel('密码', { exact: true }).fill('demo-change-me')
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await page.getByRole('button', { name: '选择 测试患者2', exact: true }).click()
-  await page.locator('.dock-actions').getByRole('button', { name: '新建本次记录', exact: true }).click()
+  await page.getByRole('button', { name: '新建病历', exact: true }).click()
   await page.locator('#round-input').fill('神志清楚。')
   await page.locator('#next-step').click()
-  const facts = page.locator('#facts-list .fact-row')
-  await expect(facts).toHaveCount(1)
-  await facts.locator('.fact-main input').check()
-  await page.locator('#next-step').click()
+  await expect(page.locator('.paper-draft-label')).toContainText('1 条来源事实')
+  await page.getByRole('button', { name: '进入编辑', exact: true }).click()
 
   const paper = page.locator('.paper-editor')
   const objective = paper.locator('#paper-edit-objective')
@@ -95,8 +93,9 @@ test('paper sections use model candidates, referenced continuation and cancel st
   expect(section.bindings).toHaveLength(1)
   expect(section.bindings[0].fact_ids).toEqual([])
   expect(section.bindings[0].source_ids).toHaveLength(1)
-  await expect(page.getByRole('textbox', { name: '本次病历草稿', exact: true })).toHaveAttribute('contenteditable', 'true')
   await page.reload()
+  await expect(page.getByRole('button', { name: '进入编辑', exact: true })).toBeEnabled()
+  await page.getByRole('button', { name: '进入编辑', exact: true }).click()
   await expect(objective).toHaveText('查体：神志清楚。')
   await expect(paper.locator('.inline-notice')).toContainText('神志清楚。')
   await page.screenshot({ path: '../work/paper-completion-' + info.project.name + '.png', fullPage: true })
@@ -121,7 +120,7 @@ test('Chinese composition uses current evidence without requiring a document sna
   expect(documentResponse.status()).toBe(201)
   const document = await documentResponse.json()
   const factResponse = await page.request.post('/api/encounters/' + encounter.id + '/facts', {
-    data: { statement: '本次神志清楚。', section: 'objective', concept: '意识状态' },
+    data: { statement: '本次神志清楚。', section: 'objective', concept: '意识状态', round_id: round.id },
   })
   expect(factResponse.status()).toBe(201)
   const fact = await factResponse.json()
@@ -138,6 +137,7 @@ test('Chinese composition uses current evidence without requiring a document sna
     if (response.url().includes('/documents/' + document.id + '/completion/candidates')) candidateResponses.push(response.status())
   })
   await page.getByRole('button', { name: '选择 测试患者3', exact: true }).click()
+  await page.getByRole('button', { name: '进入编辑', exact: true }).click()
   const paper = page.locator('.paper-editor')
   const objective = paper.locator('#paper-edit-objective')
   await expect(objective).toHaveAttribute('contenteditable', 'true')

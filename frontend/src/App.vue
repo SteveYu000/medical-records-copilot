@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { api, type Encounter } from './api'
+import { api, json, type Encounter } from './api'
 import type { ClinicalDocument, DocumentConfirmation } from './completion/types'
 import { useWorkspace } from './workstation/useWorkspace'
 import Icon from './workstation/Icon.vue'
@@ -16,6 +16,9 @@ const { ready, user, username, password, config, message, query, patients, total
   rounds, currentRound, locked, phase, dirty, authBusy, busy, documentDirty, perform } = workspace
 const workbench = ref<InstanceType<typeof RoundWorkbench>>()
 const centerEditor = ref<InstanceType<typeof PaperEditor>>()
+const reviewPanel = ref<InstanceType<typeof ReasonablenessPanel>>()
+const editMode = ref<'read' | 'edit' | 'review'>('read')
+const reviewBusy = ref(false)
 const centerDirty = ref(false)
 const centerBusy = ref(false)
 const workbenchDirty = ref(false)
@@ -81,8 +84,8 @@ async function loadReader() {
   const history = list.filter(d => d.document_type === 'rounds' && d.round_id !== currentRound.value?.id
     && roundTime(d.round_id, d.updated_at) <= cutoff)
     .sort((a, b) => roundTime(b.round_id, b.updated_at) - roundTime(a.round_id, a.updated_at))[0]
-  const draft = list.find(d => d.document_type === 'rounds' && d.round_id === currentRound.value?.id)
-  const latest = type === 'rounds' ? (draft ?? history) : list.find(d => d.document_type === type)
+  const draft = list.find(d => d.document_type === type && d.round_id === currentRound.value?.id)
+  const latest = draft ?? (type === 'rounds' ? history : list.find(d => d.document_type === type))
   const [loaded, previous, prior] = await Promise.all([
     latest ? api<ClinicalDocument>('/documents/' + latest.id) : Promise.resolve(null),
     history && history.id !== latest?.id ? api<ClinicalDocument>('/documents/' + history.id) : Promise.resolve(null),
@@ -98,10 +101,11 @@ function onWorkbenchSaved(doc: ClinicalDocument) {
   if (doc.encounter_id !== patient.value?.id) return
   if (doc.document_type === readerType.value && (doc.round_id === currentRound.value?.id || doc.id === readerDocument.value?.id)) {
     readerGeneration++
-    // Each editor keeps its own working copy of the saved revision.
+    // Keep the paper's local editing state separate from the saved revision.
     readerDocument.value = JSON.parse(JSON.stringify(doc)) as ClinicalDocument
   }
   if (doc.id === historyDocument.value?.id) historyDocument.value = JSON.parse(JSON.stringify(doc)) as ClinicalDocument
+  editMode.value = 'read'
 }
 async function saveEditors() {
   await centerEditor.value?.save()
@@ -115,6 +119,7 @@ async function saveWorkspace() {
 async function choosePatient(value: Encounter) {
   if (phase.value !== 'idle' || dirty.value) throw new Error('请先停止并提交录音，保存转写修订后再切换患者')
   await saveEditors()
+  editMode.value = 'read'; dockTab.value = 'write'
   preview.value = null; readerDocument.value = null; historyDocument.value = null; patientHistory.value = null; readerGeneration++
   await workspace.selectPatient(value)
   sessionStorage.setItem('neuronote-patient-' + user.value!.id, value.id)
@@ -124,6 +129,7 @@ async function choosePage(page: 'writing' | 'inpatients' | 'admin') {
   if (activePage.value === page) return
   if (phase.value !== 'idle' || dirty.value) throw new Error('请先提交录音并保存转写修订后再切换页面')
   if (page !== 'writing') await saveEditors()
+  if (page !== 'writing') editMode.value = 'read'
   activePage.value = page
 }
 async function openInpatient(value: Encounter) {
@@ -139,6 +145,7 @@ async function openInpatient(value: Encounter) {
 async function chooseRound(id: string) {
   if (phase.value !== 'idle' || dirty.value) throw new Error('请先提交录音并保存转写修订后再切换查房')
   await saveEditors()
+  editMode.value = 'read'; dockTab.value = 'write'
   let item = rounds.value.find(r => r.id === id)
   if (!item) item = await api('/rounds/' + id)
   if (!item || item.encounter_id !== patient.value?.id) throw new Error('查房上下文不匹配')
@@ -151,11 +158,14 @@ async function newRecord() {
   await saveEditors()
   preview.value = null
   await workspace.newRound()
+  editMode.value = 'read'; dockTab.value = 'write'
+  await ensureDocument()
   await loadReader()
   dockCollapsed.value = false
 }
 async function chooseDocument(type: string) {
-  await centerEditor.value?.save()
+  await saveEditors()
+  editMode.value = 'read'
   readerType.value = type; preview.value = null
   await loadReader()
 }
@@ -168,6 +178,7 @@ async function logout() {
   await saveEditors()
   await workspace.logout()
   activePage.value = 'writing'
+  editMode.value = 'read'
   readerDocument.value = null; historyDocument.value = null; patientHistory.value = null; preview.value = null; reauthDialog.value?.close(); reauthOpen.value = false
 }
 function openReauth() {
@@ -189,17 +200,79 @@ async function openInfo(type: string) {
 const centerEditable = computed(() => {
   const doc = readerDocument.value
   const round = currentRound.value
-  if (!doc || !round || !user.value || doc.confirmation) return false
+  if (!doc || !round || !user.value || doc.confirmation || editMode.value !== 'edit') return false
   return doc.round_id === round.id && round.status === 'open' && round.owner_id === user.value.id
 })
 function onCenterSaved(doc: ClinicalDocument) {
   readerDocument.value = doc
-  workbench.value?.syncDocument(doc)
   message.value = '本次病历已保存为新的修订版本'
+}
+async function ensureDocument() {
+  const round = currentRound.value
+  if (!round || !patient.value || round.status !== 'open' || round.owner_id !== user.value?.id) {
+    throw new Error('请先新建病历，再录入或编辑本次记录')
+  }
+  if (readerDocument.value?.round_id === round.id && readerDocument.value.document_type === readerType.value) return
+  readerDocument.value = await api<ClinicalDocument>('/encounters/' + patient.value.id + '/documents', json('POST', {
+    document_type: readerType.value, round_id: round.id, client_key: round.id + '/' + readerType.value,
+  }))
+}
+async function organizeInput() {
+  await saveEditors()
+  await ensureDocument()
+  await nextTick()
+  if (!workbench.value) throw new Error('录入区尚未就绪，请稍后重试')
+  await workbench.value.generateDocument()
+  preview.value = null; editMode.value = 'read'
+}
+async function enterEdit() {
+  if (editMode.value === 'edit') { await finishAndReview(); return }
+  await saveEditors()
+  await ensureDocument()
+  const doc = readerDocument.value!
+  if (doc.confirmation) {
+    readerDocument.value = await api<ClinicalDocument>('/documents/' + doc.id, json('PUT', {
+      expected_revision: doc.revision, snapshot_id: doc.snapshot_id, pending_note: doc.pending_note ?? '',
+      sections: doc.sections.map(section => ({ id: section.id, editor_json: section.editor_json, bindings: section.bindings })),
+    }))
+  }
+  preview.value = null; editMode.value = 'edit'; dockTab.value = 'write'; dockCollapsed.value = false
+  message.value = '已进入编辑模式，正文自动补全已启用'
+  await nextTick()
+  document.querySelector<HTMLElement>('.paper-editor [contenteditable="true"]')?.focus()
+}
+async function finishAndReview() {
+  await saveEditors()
+  const doc = readerDocument.value
+  if (!doc || !doc.sections.some(section => section.text.trim())) throw new Error('请先填写或整理生成病历正文')
+  if (doc.generation && doc.generation.input_revision !== currentRound.value?.input_revision) {
+    throw new Error('本次输入已改变，请先整理本次记录，再完成并审查')
+  }
+  editMode.value = 'review'; dockTab.value = 'review'; dockCollapsed.value = false
+  await nextTick()
+  const reviewed = await reviewPanel.value?.execute()
+  message.value = reviewed ? '病历已保存并完成审查，请核对提示后完成本次编辑' : '病历已保存，可在右侧重试审查'
+}
+async function finishEditing() {
+  if (editMode.value !== 'review' || !readerDocument.value) throw new Error('请先完成并审查当前病历')
+  await saveEditors()
+  const doc = readerDocument.value!
+  const confirmed = await api<DocumentConfirmation>('/documents/' + doc.id + '/confirm', json('POST', {
+    expected_revision: doc.revision, acknowledged: true,
+  }))
+  readerDocument.value = { ...doc, confirmation: confirmed }
+  editMode.value = 'read'
+  message.value = '本次编辑已完成，确认版已保存'
+}
+async function openSavedDocument(doc: ClinicalDocument) {
+  await saveEditors()
+  editMode.value = 'read'; readerType.value = doc.document_type; preview.value = null
+  if (doc.round_id && doc.round_id !== currentRound.value?.id) await chooseRound(doc.round_id)
+  readerDocument.value = await api<ClinicalDocument>('/documents/' + doc.id)
 }
 function showPreview(value: DocumentConfirmation) {
   if (value.patient_context.encounter_id !== patient.value?.id) { message.value = '确认版不属于当前患者'; return }
-  preview.value = value; readerType.value = 'rounds'
+  preview.value = value
   message.value = '左侧显示服务器确认版，尚未写回医院'
 }
 function printDocument() {
@@ -250,25 +323,29 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
 
 <template>
   <a class="skip-link" :href="activePage === 'writing' ? '#round-input' : activePage === 'inpatients' ? '#inpatient-query' : '#admin-title'">{{ activePage === 'writing' ? '跳至助手录入区' : activePage === 'inpatients' ? '跳至患者检索区' : '跳至管理员信息' }}</a>
+  <div class="workstation-frame" :class="{ 'dock-wide': dockWide, 'dock-collapsed': dockCollapsed, 'assistant-hidden': activePage !== 'writing' }">
+  <div class="emr-main">
   <header class="emr-header"><div class="emr-name"><Icon name="files" /><strong>住院电子病历工作站</strong><span class="simulation">本地测试环境 · 院内接口待接入</span></div>
-    <div class="header-actions"><button @click="openInfo('connection')">接入状态</button><button @click="openInfo('about')">产品说明</button>
-      <button v-if="user" class="doctor-name" @click="openReauth">{{ user.name }} / {{ user.department }}</button></div>
-  </header>
-  <div class="emr-ribbon"><nav class="emr-tabs" aria-label="工作站导航">
+    <nav class="emr-tabs" aria-label="工作站导航">
       <button :class="{ active: activePage === 'inpatients' }" :aria-current="activePage === 'inpatients' ? 'page' : undefined" :disabled="!user || contextLocked" @click="perform(() => choosePage('inpatients'))">住院管理</button>
       <button :class="{ active: activePage === 'writing' }" :aria-current="activePage === 'writing' ? 'page' : undefined" :disabled="!user || contextLocked" @click="perform(() => choosePage('writing'))">病历书写</button>
       <button v-if="user?.role === 'admin'" :class="{ active: activePage === 'admin' }" :aria-current="activePage === 'admin' ? 'page' : undefined" :disabled="!user || contextLocked" @click="perform(() => choosePage('admin'))">系统管理员界面</button></nav>
-    <div v-if="activePage === 'writing'" class="emr-tools"><div><button id="save-demo" :disabled="!workbench || busy || centerBusy || workbenchBusy || phase !== 'idle'" @click="perform(saveWorkspace)"><Icon name="check" />保存草稿</button>
-      <button id="print-paper" :disabled="!patient || busy" @click="printDocument"><Icon name="files" />打印文书</button></div>
-      <div class="format-tools"><span>宋体</span><span>正文</span><b>B</b><i>I</i><u>U</u><span>段落</span></div>
-      <span class="ribbon-note">原文保留，助手草稿单独核对</span></div>
+    <div class="header-actions"><button @click="openInfo('connection')">接入状态</button><button @click="openInfo('about')">产品说明</button>
+      <button v-if="user" class="doctor-name" @click="openReauth">{{ user.name }} / {{ user.department }}</button></div>
+  </header>
+  <div class="emr-ribbon">
+    <div v-if="activePage === 'writing'" class="emr-tools"><div>
+      <button id="new-document" :disabled="!patient || contextLocked" @click="perform(newRecord)"><Icon name="file-plus" />新建病历</button>
+      <button id="toggle-edit" :class="{ 'editing-action': editMode === 'edit' }" :disabled="!patient || contextLocked || reviewBusy" @click="perform(enterEdit)"><Icon :name="editMode === 'edit' ? 'check' : 'files'" />{{ editMode === 'edit' ? '完成并审查' : '进入编辑' }}</button>
+      <button id="save-demo" :disabled="!workbench || busy || centerBusy || workbenchBusy || phase !== 'idle'" @click="perform(saveWorkspace)"><Icon name="check" />保存草稿</button>
+      <button id="print-paper" :disabled="!patient || busy" @click="printDocument"><Icon name="files" />打印文书</button></div></div>
     <div v-else-if="activePage === 'inpatients'" class="emr-tools inpatient-tools"><span>住院患者列表</span><span class="ribbon-note">选择患者进入病历书写</span></div>
     <div v-else class="emr-tools"><span>系统管理员</span><span class="ribbon-note">账号与系统运行状态</span></div>
   </div>
   <SystemAdmin v-if="user && activePage === 'admin'" :user="user" :connection="connection" :config="config" />
   <InpatientManagement v-if="user && activePage === 'inpatients'" :selected-id="patient?.id" :locked="contextLocked"
     @open-patient="perform(() => openInpatient($event))" />
-  <div v-show="activePage === 'writing'" id="clinical-layout" class="clinical-layout" :class="{ 'dock-wide': dockWide, 'dock-collapsed': dockCollapsed }">
+  <div v-show="activePage === 'writing'" id="clinical-layout" class="clinical-layout">
     <aside class="patient-navigation" aria-label="患者与病历目录">
       <div class="panel-title">患者导航<span>授权患者 · {{ total }} 人</span></div>
       <form class="patient-search" @submit.prevent="perform(() => workspace.loadPatients(true))">
@@ -303,7 +380,7 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
           <template v-if="preview"><div class="paper-preview-label">助手确认版 v{{ preview.revision }} · 预览，未写回医院</div><pre>{{ preview.text }}</pre></template>
           <template v-else-if="readerDocument">
             <PaperEditor :key="readerDocument.id + '/' + readerDocument.revision" ref="centerEditor" :document="readerDocument"
-              :title="readerTitle" :editable="centerEditable" :readonly="workbenchDirty || workbenchBusy || busy || phase !== 'idle' || dirty || activePage !== 'writing'"
+              :title="readerTitle" :editable="centerEditable" :readonly="workbenchBusy || busy || phase !== 'idle' || dirty || activePage !== 'writing'"
               @dirty="centerDirty = $event" @busy="centerBusy = $event" @saved="onCenterSaved" />
           </template>
           <template v-else><div class="course-heading"><strong>{{ currentRound ? date(currentRound.created_at) : '尚无保存资料' }}</strong><b>{{ readerTitle }}</b></div>
@@ -314,7 +391,9 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
       </article></div>
       <footer class="emr-status"><span>{{ message || '本地服务已接入，尚未连接医院 HIS / EMR' }}</span><span>文书阅读区 · 100%</span></footer>
     </main>
-    <aside id="workspace-dialog" class="assistant-dock" :class="{ 'context-collapsed': contextCollapsed }" :hidden="dockCollapsed" aria-labelledby="workspace-title">
+  </div>
+  </div>
+    <aside v-show="activePage === 'writing'" id="workspace-dialog" class="assistant-dock" :class="{ 'context-collapsed': contextCollapsed }" :hidden="dockCollapsed" aria-labelledby="workspace-title">
       <div class="dock-heading"><button class="brand" aria-label="查看智写病历·神外明证品牌说明" @click="openInfo('about')">
         <img src="/brand.png" alt="智写病历·神外明证 NeuroNote Evidence 明证医工队"></button>
         <div class="dock-heading-text"><h1 id="workspace-title">病历书写助手</h1>
@@ -336,22 +415,23 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
         <button role="tab" id="dock-tab-review" aria-controls="dock-panel-review" :aria-selected="dockTab === 'review'" @click="dockTab = 'review'">审查病历</button>
       </div>
       <div v-show="dockTab === 'write'" id="dock-panel-write" class="dock-write" role="tabpanel" aria-labelledby="dock-tab-write">
-        <RoundWorkbench v-if="user && patient && currentRound" :key="user.id + '/' + patient.id + '/' + currentRound.id" ref="workbench" :workspace="workspace"
-          :active="activePage === 'writing' && !dockCollapsed && dockTab === 'write'" :external-editing="centerDirty || centerBusy"
+        <RoundWorkbench v-if="user && patient && currentRound" :key="user.id + '/' + patient.id + '/' + currentRound.id + '/' + readerType" ref="workbench" :workspace="workspace"
+          :document="readerDocument" :document-type="readerType"
           :history-text="historyText" :history-time="historyTime" @dirty="workbenchDirty = $event" @busy="workbenchBusy = $event" @saved="onWorkbenchSaved" @preview="showPreview"
-          @new-record="perform(newRecord)" @open-round="perform(() => chooseRound($event))" />
-        <template v-else><div class="dock-actions"><button :disabled="!patient || busy" @click="perform(newRecord)"><Icon name="file-plus" />新建本次记录</button></div>
-          <div class="work-steps"><button aria-selected="true"><span>01</span>录入</button><button disabled><span>02</span>核对</button><button disabled><span>03</span>编辑</button><button disabled><span>04</span>确认</button></div>
-          <div class="work-content"><section class="stage"><h2>本次查房输入</h2><p class="section-description">{{ patient ? '新建本次记录后开始录入。' : '登录并选择授权患者后开始查房记录。' }}</p>
+          @organize="perform(organizeInput)" @open-document="perform(() => openSavedDocument($event))" />
+        <template v-else>
+          <div class="work-content"><section class="stage"><h2>本次查房输入</h2><p class="section-description">{{ patient ? '点击顶部“新建病历”后开始录入。' : '登录并选择授权患者后开始查房记录。' }}</p>
             <label class="field-label">本次查房时间</label><input type="datetime-local" disabled><label class="field-label">口述整理或手工输入</label><textarea rows="10" disabled></textarea></section></div>
-          <div class="work-footer"><div><span class="save-mark"></span>尚未创建记录</div><button class="button button-primary" :disabled="!patient || busy" @click="perform(newRecord)">新建本次记录</button></div>
+          <div class="work-footer"><div><span class="save-mark"></span>尚未创建病历</div><button class="button button-primary" disabled>整理本次记录</button></div>
         </template>
       </div>
       <div v-show="dockTab === 'review'" id="dock-panel-review" class="dock-review" role="tabpanel" aria-labelledby="dock-tab-review">
-        <ReasonablenessPanel :key="readerDocument?.id ?? 'none'" :document-id="readerDocument?.id" :document="readerDocument" />
+        <div class="review-content"><ReasonablenessPanel :key="(readerDocument?.id ?? 'none') + '/' + readerDocument?.revision" ref="reviewPanel" :document-id="readerDocument?.id" :document="readerDocument" @busy="reviewBusy = $event" /></div>
+        <div class="work-footer"><div><span class="save-mark" :class="{ saved: Boolean(readerDocument?.confirmation) }"></span><span>{{ readerDocument?.confirmation ? '本次编辑已完成' : reviewBusy ? '正在审查…' : editMode === 'review' ? '请核对审查提示' : '请先完成并审查' }}</span></div>
+          <button id="finish-editing" class="button button-primary" :disabled="editMode !== 'review' || !readerDocument || contextLocked || reviewBusy" @click="perform(finishEditing)">完成本次编辑</button></div>
       </div>
     </aside>
-    <button id="reopen-dock" class="dock-reopen" :hidden="!dockCollapsed" aria-label="展开病历书写助手" @click="toggleDock"><img src="/brand.png" alt="智写病历·神外明证"><span>展开助手</span></button>
+    <button v-show="activePage === 'writing'" id="reopen-dock" class="dock-reopen" :hidden="!dockCollapsed" aria-label="展开病历书写助手" @click="toggleDock"><img src="/brand.png" alt="智写病历·神外明证"><span>展开助手</span></button>
   </div>
   <div v-if="!user" class="auth-backdrop"><section class="auth-card" aria-labelledby="login-title">
     <img src="/brand.png" alt="智写病历·神外明证"><h2 id="login-title">登录病历工作站</h2><p>使用授权账号访问患者与查房记录。</p>

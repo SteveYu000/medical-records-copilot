@@ -10,10 +10,22 @@ createServer(async (request, response) => {
   const chunks = []
   for await (const chunk of request) chunks.push(chunk)
   const payload = JSON.parse(Buffer.concat(chunks).toString())
-  const context = JSON.parse(payload.input[0].content[0].text)
-  const source = context.sources.find(item => item.text.includes('神志清楚'))
+  let context
+  try { context = JSON.parse(payload.input[0].content[0].text) } catch { context = {} }
+  const source = context.sources?.find(item => item.text.includes('神志清楚'))
   let answer
-  if (context.mode === 'verify') {
+  if (context.clauses) {
+    answer = { facts: context.clauses.map(clause => {
+      const plan = /拟|计划|建议/.test(clause.text)
+      return { id: clause.id, section: plan ? 'plan' : /神志|意识|瞳孔|肌力|查体/.test(clause.text) ? 'objective'
+        : /既往/.test(clause.text) ? 'history' : /考虑|诊断/.test(clause.text) ? 'assessment' : 'subjective',
+        subject: 'patient', temporal: plan ? 'future' : /既往/.test(clause.text) ? 'history' : 'current',
+        polarity: /否认|未见/.test(clause.text) ? 'negative' : 'unknown', certainty: /考虑|疑似/.test(clause.text) ? 'suspected' : 'certain',
+        event_state: plan ? 'planned' : 'observed' }
+    }) }
+  } else if (!context.mode) {
+    answer = {}
+  } else if (context.mode === 'verify') {
     answer = { supported: Boolean(source), evidence: source ? [{ source_id: source.id, quote: source.text }] : [] }
   } else if (context.mode === 'candidates') {
     const tail = context.prefix.endsWith('神智') ? '神智' : context.prefix === '神' ? '神' : null

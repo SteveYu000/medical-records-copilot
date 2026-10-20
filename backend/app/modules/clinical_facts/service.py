@@ -107,32 +107,6 @@ def classify_statement(statement):
             "event_state": "planned" if planned else ("cancelled" if re.search(r"取消", statement) else "observed")}
 
 
-def extract_from_input(db, user, round_id, expected_revision):
-    from app.modules.rounds.service import require_round
-    item = require_round(db, user, round_id, write=True, lock=True)
-    if item.status != "open" or item.input_revision != expected_revision:
-        fail(409, "查房输入已改变，请保存并重新整理")
-    lines = [(i, text.strip()) for i, text in enumerate(item.input_text.splitlines(), 1) if text.strip()]
-    if not lines or len(lines) > 30 or any(len(text) > 500 for _, text in lines):
-        fail(422, "请输入 1 至 30 条记录，每条不超过 500 字")
-    existing = list(db.scalars(select(ClinicalFact).where(ClinicalFact.encounter_id == item.encounter_id)))
-    found = [f for f in existing if f.source.get("kind") == "round_input"
-             and f.source.get("round_id") == round_id and f.source.get("input_revision") == expected_revision]
-    if found:
-        return {"items": [fact_view(f) for f in found], "extractor": "verbatim-rules-v1"}
-    facts = []
-    for number, text in lines:
-        fact = ClinicalFact(encounter_id=item.encounter_id, statement=text, **classify_statement(text),
-            author_id=user.id, status="pending", is_demo=False,
-            source={"kind": "round_input", "round_id": round_id, "input_revision": item.input_revision,
-                    "line": number, "text": text, "occurred_at": item.occurred_at or item.created_at})
-        db.add(fact)
-        facts.append(fact)
-    db.flush()
-    audit(db, user.id, "round_input_extract", "round", round_id, revision=expected_revision, fact_count=len(facts))
-    return {"items": [fact_view(f) for f in facts], "extractor": "verbatim-rules-v1"}
-
-
 def decide_fact(db, user, fact_id, status):
     item = db.scalar(select(ClinicalFact).where(ClinicalFact.id == fact_id).with_for_update())
     if not item:
@@ -179,57 +153,63 @@ def publish_snapshot(db, user, body):
     return snapshot_view(snapshot)
 
 
-def extract_from_revision(db, user, round_id, revision_id):
-    from app.modules.recordings.service import require_recording
-    from app.modules.review.models import Confirmation, Revision
+def generation_sources(db, user, round_id, *, lock=False):
+    """Only current input and the latest, confirmed transcription per recording."""
+    from app.modules.recordings.models import Recording
+    from app.modules.review.models import Confirmation, ReviewHead, Revision
     from app.modules.rounds.service import require_round
-    from app.modules.transcription.service import require_transcript
+    from app.modules.transcription.models import Transcript
 
-    round_item = require_round(db, user, round_id)
-    revision = db.get(Revision, revision_id)
-    if not revision:
-        fail(404, "转写修订不存在")
-    transcript = require_transcript(db, user, revision.transcript_id)
-    recording = require_recording(db, user, transcript.recording_id)
-    if recording.round_id != round_item.id:
-        fail(422, "转写修订不属于本次查房")
-    if not db.scalar(select(Confirmation.id).where(Confirmation.revision_id == revision.id)):
-        fail(409, "请先确认转写修订，再抽取待核对事实")
-    previous = list(db.scalars(select(ClinicalFact).where(ClinicalFact.encounter_id == round_item.encounter_id)))
-    found = [item for item in previous if item.source.get("revision_id") == revision.id]
-    if found:
-        return {"items": [fact_view(item) for item in found], "extractor": "verbatim-rules-v1"}
-    items = []
-    # Keep verbatim clauses and evidence; classification is only a proposal for doctor review.
-    for match in re.finditer(r"[^。！？；\n]+[。！？；]?", revision.text):
-        statement = match.group().strip()
-        if not statement or len(statement) > 500:
+    item = require_round(db, user, round_id, write=True, lock=lock)
+    if item.status != "open":
+        fail(409, "本次查房已结束，请新建病历")
+    sources = []
+    if item.input_text.strip():
+        sources.append({"id": f"round:{item.id}:{item.input_revision}", "kind": "round_input",
+                        "text": item.input_text, "round_id": item.id, "input_revision": item.input_revision,
+                        "occurred_at": item.occurred_at or item.created_at, "is_demo": False})
+    recordings = db.scalars(select(Recording).where(Recording.round_id == item.id)
+                           .order_by(Recording.created_at, Recording.id)).all()
+    for recording in recordings:
+        transcript = db.scalar(select(Transcript).where(Transcript.recording_id == recording.id)
+                               .order_by(Transcript.version.desc()).limit(1))
+        if transcript is None:
             continue
-        section, concept = "subjective", "其他"
-        for pattern, target, name in (
-            (r"神志|意识|瞳孔|肌力|巴宾斯基|GCS|血压|体温", "objective", "查体"),
-            (r"既往|过敏史", "history", "病史"), (r"考虑|计划|拟|建议|复查|完善", "plan", "计划"),
-            (r"诊断|疑似|待排", "assessment", "诊断"), (r"头痛|头晕|疼痛|呕吐|恶心|咳嗽", "subjective", "症状"),
-        ):
-            if re.search(pattern, statement, re.I):
-                section, concept = target, name
-                break
-        temporal = "history" if re.search(r"昨日|既往|曾|以前", statement) else (
-            "future" if re.search(r"拟|计划|考虑做|建议", statement) else "current")
-        item = ClinicalFact(encounter_id=round_item.encounter_id, statement=statement, section=section,
-            concept=concept, subject="family" if re.search(r"其父|其母|家族|父亲|母亲", statement) else "patient",
-            temporal=temporal, polarity="negative" if re.search(r"否认|未见|无|阴性", statement) else "unknown",
-            certainty="suspected" if re.search(r"疑似|待排|考虑", statement) else "certain",
-            event_state="planned" if temporal == "future" else "observed", status="pending",
-            source={"kind": "transcript_revision", "round_id": round_id, "input_revision": round_item.input_revision,
-                    "revision_id": revision.id, "transcript_id": transcript.id,
-                    "recording_id": recording.id, "start": match.start(), "end": match.end(),
-                    "text": statement, "audio_segments": transcript.segments},
-            is_demo=transcript.is_demo, author_id=user.id)
-        db.add(item)
-        items.append(item)
-        if len(items) >= 200:
-            break
+        statement = select(ReviewHead).where(ReviewHead.transcript_id == transcript.id)
+        if lock:
+            statement = statement.with_for_update()
+        head = db.scalar(statement)
+        if not head or not head.current_revision_id:
+            continue
+        revision = db.get(Revision, head.current_revision_id)
+        if not revision or not db.scalar(select(Confirmation.id).where(Confirmation.revision_id == revision.id)):
+            continue
+        sources.append({"id": f"transcript:{revision.id}", "kind": "transcript_revision",
+                        "text": revision.text, "round_id": item.id, "revision_id": revision.id,
+                        "transcript_id": transcript.id, "recording_id": recording.id,
+                        "input_revision": item.input_revision, "is_demo": transcript.is_demo})
+    if not sources:
+        fail(422, "请填写本次记录，或先保存并确认录音转写")
+    if len(sources) > 30 or sum(len(source["text"]) for source in sources) > 40000:
+        fail(422, "本次资料过多，请分次查房整理")
+    if get_settings().app_env == "production" and any(source["is_demo"] for source in sources):
+        fail(422, "生产环境不能使用演示转写生成病历")
+    return item, sources
+
+
+def persist_extracted(db, user, encounter_id, result):
+    """Machine extraction remains pending until a doctor decides it explicitly."""
+    require_encounter(db, user, encounter_id)
+    items = []
+    for unit in result["facts"]:
+        source = unit["source"]
+        fact = ClinicalFact(encounter_id=encounter_id, statement=unit["statement"],
+            **{key: unit[key] for key in ("section", "concept", "subject", "temporal", "polarity", "certainty", "event_state")},
+            source={**{key: value for key, value in source.items() if key not in {"id", "text", "is_demo"}},
+                    "text": unit["statement"], "start": unit["start"], "end": unit["end"],
+                    "extractor": result["extractor"]},
+            author_id=user.id, status="pending", is_demo=source["is_demo"])
+        db.add(fact)
+        items.append(fact)
     db.flush()
-    audit(db, user.id, "fact_extract", "round", round_id, revision_id=revision.id, fact_count=len(items))
-    return {"items": [fact_view(item) for item in items], "extractor": "verbatim-rules-v1"}
+    return [fact_view(item) for item in items]

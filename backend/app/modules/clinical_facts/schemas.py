@@ -22,14 +22,6 @@ class FactDecisionInput(BaseModel):
     status: Literal["confirmed", "rejected"]
 
 
-class ExtractionInput(BaseModel):
-    revision_id: str
-
-
-class TextExtractionInput(BaseModel):
-    expected_revision: int = Field(ge=0)
-
-
 class SnapshotInput(BaseModel):
     encounter_id: str
     expected_version: int = Field(ge=0)

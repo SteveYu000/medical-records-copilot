@@ -39,7 +39,7 @@ test('WASM Opus capture, upload, playback, and review confirmation', async ({ pa
   await page.getByLabel('密码', { exact: true }).fill('demo-change-me')
   await page.getByRole('button', { name: '登录', exact: true }).click()
   await page.getByRole('button', { name: '选择 测试患者1', exact: true }).click()
-  await page.locator('.dock-actions').getByRole('button', { name: '新建本次记录', exact: true }).click()
+  await page.getByRole('button', { name: '新建病历', exact: true }).click()
   await expect(page.locator('#round-input')).toBeEnabled()
   await page.locator('.recording-details > summary').click()
   if (nativeCapture) {

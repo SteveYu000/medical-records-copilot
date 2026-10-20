@@ -10,7 +10,6 @@ from app.modules.hospital_integration.adapters import DemoHospitalAdapter
 from app.modules.hospital_integration.service import sync_encounters
 from app.modules.identity.models import User
 from app.modules.identity.service import hash_password
-from app.modules.terminology.service import seed_terms
 from app.modules.transcription.service import due_jobs
 from app.modules.transcription.worker import run_job
 
@@ -33,7 +32,6 @@ def seed_demo():
                 existing.department = department
         db.flush()
         sync_encounters(db, DemoHospitalAdapter())
-        seed_terms(db)
     print("演示数据已导入；doctor / other / admin，密码 demo-change-me。仅用于本地测试。")
 
 

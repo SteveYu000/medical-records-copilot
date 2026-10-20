@@ -11,7 +11,15 @@ from app.modules.patients.service import require_encounter
 def evidence_context(db, document, snapshot):
     """Sources from this encounter/round, never a closed list of allowed text."""
     evidence = []
+    round_item = None
+    if document.round_id:
+        from app.modules.rounds.models import Round
+        round_item = db.get(Round, document.round_id)
     for fact in (snapshot.facts if snapshot else [])[:40]:
+        source = fact.get("source", {})
+        if round_item and (source.get("round_id") != round_item.id or
+                (source.get("kind") == "round_input" and source.get("input_revision") != round_item.input_revision)):
+            continue
         statement = (fact.get("statement") or "").strip()
         if not statement or statement.startswith(("#", "**")) or re.fullmatch(r"[-*]\s*", statement):
             continue
@@ -69,7 +77,7 @@ def build_context(db, user, document_id, body):
     encounter = require_encounter(db, user, document.encounter_id)
     snapshot = current_snapshot(db, document.encounter_id)
     evidence, round_version, transcript_ids = evidence_context(db, document, snapshot)
-    context = body.model_dump(mode="json", exclude={"term_version"})
+    context = body.model_dump(mode="json")
     context.update(
         encounter_id=document.encounter_id, document_type=document.document_type,
         department=encounter.department, section_title=sections[body.section_id]["title"],

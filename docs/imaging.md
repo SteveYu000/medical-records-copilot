@@ -43,7 +43,6 @@ TEXT_MODEL_NAME=<text-model>
 TEXT_MODEL_API_KEY=<key>
 
 # 读图：留空即复用上面的端点/Key/模型；建议显式指定视觉模型
-RADAR_ENABLED=true
 RADAR_BASE_URL=                 # 留空 -> TEXT_MODEL_BASE_URL
 RADAR_MODEL_NAME=               # 留空 -> TEXT_MODEL_NAME；读图请填视觉模型，如 qwen-vl-max
 RADAR_API_KEY=                  # 留空 -> TEXT_MODEL_API_KEY

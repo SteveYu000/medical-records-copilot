@@ -22,7 +22,7 @@ COMPLETION_CANDIDATE_TIMEOUT_MS=3000
 
 Base URL 不包含 `/responses`。适配器调用 `POST <base>/responses`，使用 instructions、input、text.format、stream=true、store=false、max_output_tokens；候选和续写均不回退到 Chat Completions。依据 [DeepSeek Responses 文档](https://api-docs.deepseek.com/guides/responses_api/) 和 [OpenAI 结构化输出文档](https://developers.openai.com/api/docs/guides/structured-outputs?api-mode=responses)。
 
-本机若依靠系统代理联网，使用 `TEXT_MODEL_TRUST_ENV=true`；直连服务器通常保持 false。代理选项会影响模型连接，密钥只保存在后端本机配置中。DeepSeek 配置 reasoning=none 以减少输入预测等待；更换模型时按其 Responses 支持情况配置。默认 provider=disabled，旧 template 配置也不再生成模板结果。
+本机若依靠系统代理联网，使用 `TEXT_MODEL_TRUST_ENV=true`；直连服务器通常保持 false。代理选项会影响模型连接，密钥只保存在后端本机配置中。DeepSeek 配置 reasoning=none 以减少输入预测等待；更换模型时按其 Responses 支持情况配置。provider 仅支持 `disabled` 与 `http`，旧的 `template` 别名已删除。
 
 ## 如何测试
 
@@ -87,7 +87,7 @@ Base URL 不包含 `/responses`。适配器调用 `POST <base>/responses`，使�
 | POST /fact-snapshots | 发布不可变的确认事实快照 |
 | GET / PUT /documents/{id} | 读取及按预期修订保存草稿 |
 
-旧 /completion/rank 已移除。请求 term_version 仅为旧客户端兼容而忽略。terminology 的独立管理功能仍保留，自动补全不读取它。
+旧 /completion/rank、术语列表管理接口及请求字段 term_version 已移除。自动补全使用文本模型与语料召回；旧词表的数据库映射仅为保留迁移元数据及已有记录而保留。
 
 ## 研究与真实模型评估
 

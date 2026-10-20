@@ -1,3 +1,9 @@
+"""Archived term-list schema for existing databases and migration metadata.
+
+Completion uses the text model and corpus; the retired term-list API is removed.
+Keep these mappings so upgrades preserve previously stored rows.
+"""
+
 import time
 
 from sqlalchemy import JSON, Boolean, Float, ForeignKey, Integer, String, Text

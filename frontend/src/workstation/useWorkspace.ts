@@ -4,7 +4,7 @@ import { api, json, type User, type Encounter, type Round, type Recording, type 
   type Transcript, type Review, type Suggestion, type RuntimeConfig } from '../api'
 import { prepareCapture, type Capture } from '../audio/recorder'
 import { ChunkUploader, type UploadProgress } from '../audio/uploader'
-import AudioPlayback from '../audio/AudioPlayback.vue'
+import type AudioPlayback from '../audio/AudioPlayback.vue'
 
 export function useWorkspace() {
 const ready = ref(false)
@@ -259,13 +259,6 @@ async function abortInterrupted() {
   message.value = '中断录音已放弃，可手动开始新录音段'
 }
 
-async function completeRound() {
-  if (!currentRound.value) return
-  currentRound.value = await api<Round>(`/rounds/${currentRound.value.id}/complete`, { method: 'POST' })
-  const existing = rounds.value.find(item => item.id === currentRound.value!.id)
-  if (existing) existing.status = currentRound.value.status
-}
-
 async function retranscribe() {
   if (!currentRecording.value) return
   await api(`/recordings/${currentRecording.value.id}/transcribe`, { method: 'POST' }); await refreshRecording()
@@ -337,5 +330,5 @@ onUnmounted(() => {
   uploader?.dispose(); void capture?.close()
 })
 
-return { ready, user, username, password, config, message, query, patients, total, offset, patient, rounds, currentRound, recordings, currentRecording, jobs, transcripts, transcript, review, draft, decisions, acknowledged, authBusy, busy, phase, elapsed, progress, audio, dirty, documentDirty, locked, canConfirm, finalManifest, kb, time, date, status, perform, login, logout, loadPatients, selectPatient, newRound, selectRound, selectRecording, refreshRecording, loadReview, startRecording, stopRecording, retryUpload, retryRecovered, abortInterrupted, completeRound, retranscribe, decide, saveReview, confirmReview, seek }
+return { ready, user, username, password, config, message, query, patients, total, offset, patient, rounds, currentRound, recordings, currentRecording, jobs, transcripts, transcript, review, draft, decisions, acknowledged, authBusy, busy, phase, elapsed, progress, audio, dirty, documentDirty, locked, canConfirm, kb, time, date, status, perform, login, logout, loadPatients, selectPatient, newRound, selectRound, selectRecording, refreshRecording, loadReview, startRecording, stopRecording, retryUpload, retryRecovered, abortInterrupted, retranscribe, decide, saveReview, confirmReview, seek }
 }

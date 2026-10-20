@@ -9,35 +9,27 @@ def prepare(client, key="ui"):
         "text": "患者诉头痛减轻。\n本次神志清楚。\n拟明日复查头颅 CT。",
     })
     assert saved.status_code == 200, saved.text
-    extracted = client.post(f"/api/rounds/{item['id']}/input-extractions", json={"expected_revision": 1})
-    assert extracted.status_code == 200, extracted.text
-    return encounter, saved.json(), extracted.json()["items"]
-
-
-def generate(client):
-    encounter, item, facts = prepare(client)
-    for fact in facts:
-        result = client.post(f"/api/facts/{fact['id']}/decision", json={"status": "confirmed"})
-        assert result.status_code == 200, result.text
-    snapshot = client.post("/api/fact-snapshots", json={
-        "encounter_id": encounter["id"], "expected_version": 0, "fact_ids": [f["id"] for f in facts],
-    }).json()
     doc = client.post(f"/api/encounters/{encounter['id']}/documents", json={
-        "client_key": "ui-doc", "document_type": "rounds", "round_id": item["id"],
+        "client_key": key + "-doc", "document_type": "rounds", "round_id": item["id"],
     }).json()
-    result = client.post(f"/api/documents/{doc['id']}/generate", json={
-        "expected_revision": 0, "snapshot_id": snapshot["id"],
+    result = client.post(f"/api/documents/{doc['id']}/organize", json={
+        "expected_revision": 0, "expected_input_revision": 1, "request_key": key + "-organize",
     })
     assert result.status_code == 200, result.text
-    return encounter, item, facts, result.json()
+    doc = result.json()["document"]
+    fact_ids = doc["generation"]["fact_ids"]
+    facts = client.get(f"/api/encounters/{encounter['id']}/facts").json()["items"]
+    by_id = {fact["id"]: fact for fact in facts}
+    return encounter, saved.json(), [by_id[key] for key in fact_ids], doc
 
 
 def test_round_input_versions_sources_and_pending_edits(client):
-    _, item, facts = prepare(client)
+    _, item, facts, doc = prepare(client)
     assert client.get(f"/api/rounds/{item['id']}").json()["input_text"] == item["input_text"]
     assert facts[2]["section"] == "plan" and facts[2]["event_state"] == "planned"
-    repeated = client.post(f"/api/rounds/{item['id']}/input-extractions", json={"expected_revision": 1}).json()
-    assert {f["id"] for f in repeated["items"]} == {f["id"] for f in facts}
+    repeated = client.post(f"/api/documents/{doc['id']}/organize", json={
+        "expected_revision": 0, "expected_input_revision": 1, "request_key": "ui-organize"}).json()
+    assert repeated["generation"]["fact_ids"] == [fact["id"] for fact in facts]
     stale = client.put(f"/api/rounds/{item['id']}/input", json={
         "expected_revision": 0, "occurred_at": "2026-10-11T08:30:00+08:00", "text": "覆盖旧输入",
     })
@@ -53,7 +45,7 @@ def test_round_input_versions_sources_and_pending_edits(client):
 
 
 def test_confirmed_export_is_immutable_after_new_draft(client):
-    encounter, item, _, doc = generate(client)
+    encounter, item, _, doc = prepare(client)
     confirmation = client.post(f"/api/documents/{doc['id']}/confirm", json={
         "expected_revision": 1, "acknowledged": True,
     })
@@ -81,22 +73,24 @@ def test_confirmed_export_is_immutable_after_new_draft(client):
 
 
 def test_changed_input_invalidates_source_confirmation(client):
-    _, item, _, doc = generate(client)
+    _, item, _, doc = prepare(client)
     changed = client.put(f"/api/rounds/{item['id']}/input", json={
         "expected_revision": 1, "occurred_at": "2026-10-11T08:30:00+08:00", "text": "新一轮更正后的原文",
     })
     assert changed.status_code == 200
     assert client.post(f"/api/documents/{doc['id']}/confirm", json={"expected_revision": 1, "acknowledged": True}).status_code == 409
-    assert client.post(f"/api/documents/{doc['id']}/generate", json={"expected_revision": 1, "snapshot_id": doc["snapshot_id"]}).status_code == 409
+    assert client.post(f"/api/documents/{doc['id']}/organize", json={
+        "expected_revision": 1, "expected_input_revision": 1, "request_key": "stale-input"}).status_code == 409
 
 
 def test_round_sources_and_export_access_are_scoped(client):
-    encounter, item, facts, doc = generate(client)
+    encounter, item, _, doc = prepare(client)
     other_round = client.post("/api/rounds", json={"encounter_id": encounter["id"], "client_key": "other-round"}).json()
     wrong_doc = client.post(f"/api/encounters/{encounter['id']}/documents", json={
         "client_key": "wrong-doc", "round_id": other_round["id"],
     }).json()
-    assert client.post(f"/api/documents/{wrong_doc['id']}/generate", json={"expected_revision": 0, "snapshot_id": doc["snapshot_id"]}).status_code == 422
+    assert client.post(f"/api/documents/{wrong_doc['id']}/organize", json={
+        "expected_revision": 0, "expected_input_revision": 0, "request_key": "wrong-round"}).status_code == 422
     confirmed = client.post(f"/api/documents/{doc['id']}/confirm", json={"expected_revision": 1, "acknowledged": True}).json()
     client.post("/api/auth/logout")
     assert client.post("/api/auth/login", json={"username": "other", "password": "demo-change-me"}).status_code == 200
@@ -106,7 +100,7 @@ def test_round_sources_and_export_access_are_scoped(client):
 
 
 def test_no_unconfirmed_facts_or_fake_order_results(client):
-    encounter, item, facts = prepare(client)
+    encounter, item, facts, _ = prepare(client)
     refused = client.post("/api/fact-snapshots", json={
         "encounter_id": encounter["id"], "expected_version": 0, "fact_ids": [facts[0]["id"]],
     })

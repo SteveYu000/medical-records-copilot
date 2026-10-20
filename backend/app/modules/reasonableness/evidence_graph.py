@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import logging
 
-from app.modules.reasonableness import text_ai
+from app.modules.text_model import structured as text_ai
 
 log = logging.getLogger(__name__)
 

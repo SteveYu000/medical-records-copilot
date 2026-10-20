@@ -59,6 +59,9 @@ def require_document(db, user, document_id, *, lock=False):
 
 
 def document_view(db, item):
+    from app.modules.documents.generation import generation_view, latest_generation
+
+    generation = latest_generation(db, item)
     history = db.scalars(select(DocumentRevision).where(DocumentRevision.document_id == item.id)
                          .order_by(DocumentRevision.number.desc()).limit(50))
     confirmation = db.scalar(select(DocumentConfirmation).where(DocumentConfirmation.document_id == item.id,
@@ -67,6 +70,7 @@ def document_view(db, item):
             "revision": item.revision, "snapshot_id": item.snapshot_id, "sections": item.sections,
             "owner_id": item.owner_id, "updated_at": item.updated_at, "round_id": item.round_id,
             "pending_note": item.pending_note, "confirmation": confirmation_view(confirmation) if confirmation else None,
+            "generation": generation_view(generation) if generation else None,
             "history": [{"id": r.id, "number": r.number, "created_at": r.created_at} for r in history]}
 
 
@@ -84,6 +88,8 @@ def create_document(db, user, encounter_id, body):
         if round_item.encounter_id != encounter_id or round_item.status != "open":
             fail(422, "文书必须绑定本次住院的开放查房")
     snapshot = current_snapshot(db, encounter_id)
+    if body.round_id and snapshot and any(fact.get("source", {}).get("round_id") != body.round_id for fact in snapshot.facts):
+        snapshot = None
     item = ClinicalDocument(encounter_id=encounter_id, owner_id=user.id, client_key=body.client_key,
         document_type=body.document_type, snapshot_id=snapshot.id if snapshot else None, round_id=body.round_id,
         sections=[{"id": key, "title": title, "editor_json": plain_document(), "text": "", "bindings": []}
@@ -158,32 +164,6 @@ def validate_round_sources(db, item, snapshot):
             fail(409, "本次输入已经修改，请重新整理事实并生成草稿")
 
 
-def generate_document(db, user, document_id, body):
-    from app.modules.documents.schemas import DocumentSave, DocumentSection
-    item = require_document(db, user, document_id, lock=True)
-    snapshot = db.get(FactSnapshot, body.snapshot_id)
-    if not snapshot or snapshot.encounter_id != item.encounter_id or not snapshot.facts:
-        fail(422, "请先发布本次住院的已确认事实快照")
-    latest = current_snapshot(db, item.encounter_id)
-    if not latest or latest.id != snapshot.id:
-        fail(409, "事实快照已更新，请重新核对")
-    validate_round_sources(db, item, snapshot)
-    template = TEMPLATES[item.document_type]
-    supported = {key for key, _ in template}
-    if any(f["section"] not in supported for f in snapshot.facts):
-        fail(422, "所选事实章节不适用于当前文书，请核对章节或切换模板")
-    # Preserve source wording and state. No model guesses or history-to-current conversion.
-    sections = []
-    for key, _ in template:
-        facts = [f for f in snapshot.facts if f["section"] == key]
-        text = "\n".join(f["statement"] for f in facts)
-        sections.append(DocumentSection(id=key, editor_json=plain_document(text)))
-    saved = save_document(db, user, item.id, DocumentSave(expected_revision=body.expected_revision,
-        snapshot_id=snapshot.id, sections=sections, pending_note=item.pending_note))
-    audit(db, user.id, "document_generate", "document", item.id, snapshot_id=snapshot.id, provider="fact-template")
-    return saved
-
-
 def confirmation_view(item):
     return {"id": item.id, "document_id": item.document_id, "revision": item.revision,
             "revision_id": item.revision_id, "actor_id": item.actor_id, "created_at": item.created_at,
@@ -191,6 +171,7 @@ def confirmation_view(item):
 
 
 def confirm_document(db, user, document_id, body):
+    from app.modules.documents.generation import validate_sources
     from app.modules.patients.models import Patient
     from app.modules.rounds.models import Round
     item = require_document(db, user, document_id)
@@ -211,6 +192,7 @@ def confirm_document(db, user, document_id, body):
         fail(422, "请先保存非空病历草稿")
     snapshot = db.get(FactSnapshot, revision.snapshot_id) if revision.snapshot_id else None
     validate_round_sources(db, item, snapshot)
+    validate_sources(db, user, item)
     encounter = require_encounter(db, user, item.encounter_id)
     patient = db.get(Patient, encounter.patient_id)
     round_item = db.get(Round, item.round_id) if item.round_id else None

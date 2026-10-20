@@ -5,7 +5,7 @@ export const COMPLETION_DEADLINE_MS = 8000
 
 interface Callbacks {
   context: () => Omit<Context, 'editor_session_id' | 'input_seq' | 'local_version'> | null;
-  candidates: (result: CompletionResult | null, ranked: boolean) => void;
+  candidates: (result: CompletionResult | null) => void;
   candidate?: (candidate: Candidate, event: CompletionResult) => void;
   ghost: (result: CompletionResult | null) => void;
   status: (value: string) => void;
@@ -43,7 +43,7 @@ export class CompletionCoordinator {
     this.controllers.forEach(controller => controller.abort()); this.controllers.clear()
     if (ids.length || this.lastResult) cancelCompletion(this.documentId, this.sessionId, this.inputSeq, this.localVersion, ids)
     this.lastResult = false
-    this.callbacks.candidates(null, false); this.callbacks.ghost(null); this.callbacks.status('')
+    this.callbacks.candidates(null); this.callbacks.ghost(null); this.callbacks.status('')
   }
 
   changed(docChanged = true) {
@@ -86,7 +86,7 @@ export class CompletionCoordinator {
           if (this.matches(context)) this.callbacks.status('正在生成候选…')
         })
       if (!this.matches(result) || controller.signal.aborted || remaining() <= 0 || result.status === 'cancelled') return
-      this.lastResult = true; this.callbacks.candidates(result, true)
+      this.lastResult = true; this.callbacks.candidates(result)
       if (result.status === 'unavailable') this.callbacks.status('候选模型不可用，请检查后端文本模型配置')
     } catch (error) {
       if (this.matches(context) && !controller.signal.aborted && (error as Error).name !== 'TimeoutError'

@@ -15,8 +15,8 @@
 | --- | --- | --- |
 | 存储 | `backend/app/modules/reasonableness/models.py` | 4 张表：`ReasonablenessRun`(L9)/`ReasonablenessTerm`(L27)/`ReasonablenessGuideline`(L44)/`ReasonablenessFinding`(L63) |
 | 存储 | `backend/migrations/versions/c3f1a9d24b7e_reasonableness_review.py`、`d4b2e7c9a1f3_reasonableness_child_texts.py` | 建表 + 增 `matched_child_texts` |
-| 提示词 | `reasonableness/prompts.py` | P1 整合 / P2 病名拆分 / P4 父块评分 / P5 审查（临床思维） |
-| 模型调用 | `reasonableness/text_ai.py` | 结构化输出；`responses`/`chat`(DeepSeek) 双协议（`structured` L104） |
+| 提示词 | `reasonableness/prompts.py` | P1 整合 / P2 病名拆分；证据图使用 `evidence_graph.py` 中的提示词 |
+| 模型调用 | `text_model/structured.py` | 与事实抽取共享的结构化输出适配器；支持 `responses` / `chat` 协议 |
 | 检索 | `reasonableness/retrieval.py` | 代 `knowledge` 调 RAG，按 `parent_id` 聚合、去重子块，记录 `rank_by_query` 供 RRF |
 | 评分 | `reasonableness/scoring.py` | 父块相关度：**RRF 名次融合**（`rrf_score_parents`） |
 | 编排 | `reasonableness/service.py` | **核心**：S1–S6 流水线、规则检查、评分、落库、视图（`execute_review` L243） |
@@ -35,7 +35,7 @@ flowchart LR
   B[既往病历] --> S1
   S1 --> S2[S2 病名拆分 JSON]
   S2 --> S3[S3 RAG 父子块检索]
-  S3 --> S4[S4 父块相关度 3种子并发]
+  S3 --> S4[S4 父块相关度 RRF名次融合]
   S4 --> S5[S5 Top-5 父块]
   S5 --> S6[S6 分级提示+评分 → 落库]
 ```
@@ -73,7 +73,7 @@ flowchart LR
 - `scoring.rrf_score_parents` 做 **RRF 融合**，再**按 RRF 相关度阈值 `review_min_rrf`（默认 0.12）过滤**，取 Top-5。过滤只看 RRF 指标，不看稠密分数。
 - 全部低于阈值且 `REASONABLENESS_WEB_ENABLE=true` → **二级爬虫检索（移植 HyKGE `utils/search_web`）**：抓取 **A+医学百科**（`a-hospital.com/w/{病名}`）首段摘要，用 `knowledge.embed` 做“查询—摘要” cosine 过滤（`reasonableness_web_sim_threshold`，默认 **0.2**），命中摘要作为「指南依据」（`doc_id=web:a-hospital.com`）。
 - 仍为空 → 记 `no_evidence`，提示「未检索到 RRF 相关度不低于阈值的指南依据 —— **不知道**」；web 失败记 `web_unavailable`。
-- 实现：`reasonableness/web_search.py`（`WebSearcher` 抓取 + `EncyclopediaDictionary` 缓存）、`service._web_guidelines`；检索服务 `/embed` 提供向量（`modules/pdf检索/api.py`）。`review_min_score / review_min_score_fallback` 不再用于 S4 过滤。
+- 实现：`reasonableness/web_search.py`（`WebSearcher` 抓取 + `EncyclopediaDictionary` 缓存）、`service._web_guidelines`；检索服务 `/embed` 提供向量（`modules/pdf检索/api.py`）。
 
 ## 触发与接口
 
@@ -101,7 +101,7 @@ flowchart LR
 
 `REASONABLENESS_ENABLED`、`REVIEW_INTERVAL_SECONDS`、`REVIEW_INTERVAL_BY_DEPARTMENT`、`REVIEW_TOPK_CHILDREN`、`REVIEW_TOP_PARENTS`、`REVIEW_MIN_RRF`、`REASONABLENESS_WEB_ENABLE`、`REASONABLENESS_WEB_SIM_THRESHOLD`、`REASONABLENESS_WEB_TIMEOUT_SECONDS`、`REASONABLENESS_WEB_PROXY`、`REASONABLENESS_WEB_CACHE_FILE`、`REASONABLENESS_WEB_MAX_ENTITIES`、`REASONABLENESS_GRADE_GOOD`、`REASONABLENESS_GRADE_FAIR`。
 
-> S4 改为 RRF 后，`REVIEW_SCORE_SAMPLES / REVIEW_SCORE_CONCURRENCY / REVIEW_SCORE_PREFILTER / REVIEW_SCORE_BATCH` 不再参与评分；过滤用 `REVIEW_MIN_RRF`，`REVIEW_MIN_SCORE(_FALLBACK)` 不再用于 S4。
+S4 使用 RRF 排名及 `REVIEW_MIN_RRF` 过滤。旧的模型评分采样、并发、分批及相似度阈值配置和相关提示词已删除。
 
 ## 测试
 

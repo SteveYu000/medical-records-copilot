@@ -6,17 +6,13 @@ from app.core.errors import fail
 from app.modules.audit.service import audit
 from app.modules.clinical_facts.models import FactSnapshot
 from app.modules.clinical_facts.schemas import (
-    ExtractionInput,
     FactDecisionInput,
     ManualFactInput,
     SnapshotInput,
-    TextExtractionInput,
 )
 from app.modules.clinical_facts.service import (
     create_manual,
     decide_fact,
-    extract_from_input,
-    extract_from_revision,
     list_facts,
     publish_snapshot,
     snapshot_view,
@@ -67,15 +63,3 @@ def decision(fact_id: str, body: FactDecisionInput, user: User = Depends(current
 @router.post("/fact-snapshots", status_code=201)
 def snapshot(body: SnapshotInput, user: User = Depends(current_user), db: Session = Depends(get_db, scope="function")):
     return publish_snapshot(db, user, body)
-
-
-@router.post("/rounds/{round_id}/fact-extractions")
-def extract(round_id: str, body: ExtractionInput, user: User = Depends(current_user),
-            db: Session = Depends(get_db, scope="function")):
-    return extract_from_revision(db, user, round_id, body.revision_id)
-
-
-@router.post("/rounds/{round_id}/input-extractions")
-def extract_input(round_id: str, body: TextExtractionInput, user: User = Depends(current_user),
-                  db: Session = Depends(get_db, scope="function")):
-    return extract_from_input(db, user, round_id, body.expected_revision)

@@ -96,7 +96,7 @@ async def run(args, dataset, output):
     os.environ.update(DATABASE_URL="sqlite:///" + database.as_posix(), APP_ENV="development",
         STORAGE_ROOT=(output / "audio").as_posix(), TASK_MODE="local", ASR_PROVIDER="demo",
         COOKIE_SECURE="false", REASONABLENESS_ENABLED="false", REASONABLENESS_WEB_ENABLE="false",
-        PDF_RETRIEVAL_URL="", CACHE_ENABLED="false", RADAR_ENABLED="false")
+        PDF_RETRIEVAL_URL="", CACHE_ENABLED="false")
     from sqlalchemy import select
 
     from app.core.config import get_settings

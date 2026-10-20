@@ -13,8 +13,8 @@ from app.modules.audit.router import router as audit
 from app.modules.clinical_facts.router import router as clinical_facts
 from app.modules.completion.router import router as completion
 from app.modules.documents.router import router as documents
-from app.modules.identity.router import router as identity
 from app.modules.history.router import router as history
+from app.modules.identity.router import router as identity
 from app.modules.imaging.router import router as imaging
 from app.modules.knowledge.router import router as knowledge
 from app.modules.patients.router import router as patients
@@ -22,13 +22,12 @@ from app.modules.reasonableness.router import router as reasonableness
 from app.modules.recordings.router import router as recordings
 from app.modules.review.router import router as review
 from app.modules.rounds.router import router as rounds
-from app.modules.terminology.router import router as terminology
 from app.modules.transcription.router import router as transcription
 
 all_models()
 app = FastAPI(title="智能病历 · 患者与查房录音", version="0.1.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 for router in (identity, patients, rounds, recordings, audio, transcription, review, audit,
-               clinical_facts, documents, terminology, completion, knowledge, reasonableness, history, imaging, admin):
+               clinical_facts, documents, completion, knowledge, reasonableness, history, imaging, admin):
     app.include_router(router, prefix="/api")
 
 

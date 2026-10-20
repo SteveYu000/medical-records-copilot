@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   decideReasonablenessFinding, getReasonableness, runReasonableness,
   type EvidenceGraphEdge, type EvidenceGraphNode,
@@ -8,10 +8,14 @@ import {
 import type { ClinicalDocument } from '../completion/types'
 
 const props = defineProps<{ documentId?: string; document?: ClinicalDocument | null }>()
+const emit = defineEmits<{ busy: [value: boolean] }>()
 const run = ref<ReasonablenessRun | null>(null)
 const busy = ref(false)
 const error = ref('')
 const info = ref('')
+let requestVersion = 0
+watch(busy, value => emit('busy', value), { flush: 'sync' })
+onUnmounted(() => { requestVersion++; emit('busy', false) })
 
 const factorLabels: Record<string, string> = {
   timeline: '时间线', completeness: '完整性', triad_consistency: '诊断-查体-影像一致',
@@ -106,22 +110,29 @@ watch(graph, value => {
 
 async function load() {
   if (!props.documentId) return
+  const version = ++requestVersion
   busy.value = true; error.value = ''
   try {
-    run.value = await getReasonableness(props.documentId)
+    const result = await getReasonableness(props.documentId)
+    if (version !== requestVersion) return
+    run.value = result
     info.value = run.value ? '上次审查 · ' + new Date(run.value.scored_at * 1000).toLocaleString('zh-CN') : '尚未审查，可运行一次。'
-  } catch (caught) { error.value = (caught as Error).message }
-  finally { busy.value = false }
+  } catch (caught) { if (version === requestVersion) error.value = (caught as Error).message }
+  finally { if (version === requestVersion) busy.value = false }
 }
 
 async function execute() {
-  if (!props.documentId) return
+  if (!props.documentId) return false
+  const version = ++requestVersion
   busy.value = true; error.value = ''; info.value = ''
   try {
-    run.value = await runReasonableness(props.documentId)
+    const result = await runReasonableness(props.documentId)
+    if (version !== requestVersion) return false
+    run.value = result
     info.value = '审查完成 · ' + run.value.grade + ' · ' + run.value.total_score + ' 分'
-  } catch (caught) { error.value = (caught as Error).message }
-  finally { busy.value = false }
+    return true
+  } catch (caught) { if (version === requestVersion) error.value = (caught as Error).message; return false }
+  finally { if (version === requestVersion) busy.value = false }
 }
 
 async function decide(item: ReasonablenessFinding, status: string) {
@@ -172,6 +183,7 @@ function highlightGuideline(item: ReasonablenessGuideline) {
 
 watch(() => props.documentId, () => { run.value = null; info.value = ''; error.value = ''; void load() })
 onMounted(() => { if (props.documentId) void load() })
+defineExpose({ execute })
 </script>
 
 <template>

@@ -8,17 +8,6 @@ async function checked(response: Response) {
   throw new ApiError(response.status, typeof detail === 'string' ? detail : detail.message ?? '补全请求失败', detail)
 }
 
-export async function completionRequest(documentId: string, mode: 'candidates',
-  body: RequestContext, signal: AbortSignal): Promise<CompletionResult> {
-  // Caller signal and the input's remaining budget are preserved, unlike general API calls.
-  const timeout = AbortSignal.timeout(body.remaining_budget_ms)
-  const response = await checked(await fetch(`/api/documents/${documentId}/completion/${mode}`, {
-    method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body), signal: AbortSignal.any([signal, timeout]),
-  }))
-  return response.json()
-}
-
 export async function candidateStreamRequest(documentId: string, body: RequestContext, signal: AbortSignal,
   onCandidate: (candidate: Candidate, event: CompletionResult) => void,
   status: () => void): Promise<CompletionResult> {

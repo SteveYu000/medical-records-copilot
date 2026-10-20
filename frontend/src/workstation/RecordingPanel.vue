@@ -2,7 +2,11 @@
 import AudioPlayback from '../audio/AudioPlayback.vue'
 import type { useWorkspace } from './useWorkspace'
 const props = defineProps<{ workspace: ReturnType<typeof useWorkspace> }>()
-const { ready, user, username, password, config, message, query, patients, total, offset, patient, rounds, currentRound, recordings, currentRecording, jobs, transcripts, transcript, review, draft, decisions, acknowledged, authBusy, busy, phase, elapsed, progress, audio, dirty, documentDirty, locked, canConfirm, finalManifest, kb, time, date, status, perform, login, logout, loadPatients, selectPatient, newRound, selectRound, selectRecording, refreshRecording, loadReview, startRecording, stopRecording, retryUpload, retryRecovered, abortInterrupted, completeRound, retranscribe, decide, saveReview, confirmReview, seek } = props.workspace
+const { user, config, currentRound, recordings, currentRecording, jobs, transcripts, transcript, review,
+  draft, decisions, acknowledged, busy, phase, elapsed, progress, audio, dirty, locked, canConfirm,
+  kb, time, date, status, perform, selectRecording, refreshRecording, loadReview, startRecording,
+  stopRecording, retryUpload, retryRecovered, abortInterrupted, retranscribe, decide, saveReview,
+  confirmReview, seek } = props.workspace
 </script>
 <template>
 <div class="recording-panel"><h3>查房录音</h3><p class="input-footnote">Opus · 64 kbps · 单声道 · 语音优化</p><div class="capture-controls">

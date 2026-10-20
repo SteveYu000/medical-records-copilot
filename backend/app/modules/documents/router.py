@@ -7,14 +7,18 @@ from app.core.db import get_db
 from app.core.errors import fail
 from app.modules.audit.service import audit
 from app.modules.documents.models import ClinicalDocument, DocumentConfirmation, DocumentRevision
-from app.modules.documents.schemas import DocumentConfirm, DocumentCreate, DocumentGenerate, DocumentSave
+from app.modules.documents.schemas import (
+    DocumentConfirm,
+    DocumentCreate,
+    DocumentOrganize,
+    DocumentSave,
+)
 from app.modules.documents.service import (
     TEMPLATES,
     confirm_document,
     confirmation_view,
     create_document,
     document_view,
-    generate_document,
     require_document,
     save_document,
 )
@@ -72,16 +76,18 @@ def save(document_id: str, body: DocumentSave, user: User = Depends(current_user
     return save_document(db, user, document_id, body)
 
 
-@router.post("/documents/{document_id}/generate")
-def generate(document_id: str, body: DocumentGenerate, user: User = Depends(current_user),
-             db: Session = Depends(get_db, scope="function")):
-    return generate_document(db, user, document_id, body)
-
-
 @router.post("/documents/{document_id}/confirm")
 def confirm(document_id: str, body: DocumentConfirm, user: User = Depends(current_user),
             db: Session = Depends(get_db, scope="function")):
     return confirm_document(db, user, document_id, body)
+
+
+@router.post("/documents/{document_id}/organize")
+def organize(document_id: str, body: DocumentOrganize, user: User = Depends(current_user),
+             db: Session = Depends(get_db, scope="function")):
+    from app.modules.documents.generation import run
+
+    return run(db, user, document_id, body)
 
 
 @router.get("/documents/{document_id}/confirmations")

@@ -91,7 +91,7 @@ def validated_result(mode, raw, evidence, context):
             seen.add((tail, text))
             candidates.append({"id": new_id(), "text": text,
                 "replace_chars": len(tail.encode("utf-16-le")) // 2,
-                "replace_tail": tail, "mutual_group": None, "fact_ids": [], "source_ids": ids,
+                "replace_tail": tail, "fact_ids": [], "source_ids": ids,
                 "requires_review": True})
         return {"candidates": candidates}
     if set(raw) != {"text", "source_ids", "evidence_quotes"}:
@@ -287,7 +287,7 @@ async def candidate_stream(request, context, options):
                 break
             try:
                 candidate = await asyncio.wait_for(queue.get(), timeout=0.25)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 if await request.is_disconnected():
                     return
                 if await asyncio.to_thread(registry.accepted, request_id):

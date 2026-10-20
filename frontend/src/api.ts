@@ -57,18 +57,6 @@ export interface RuntimeConfig {
   asr_model?: string; asr_api_configured?: boolean;
   max_recording_seconds: number; max_pending_bytes: number;
 }
-export interface GuidelineHit {
-  rank: number; chunk_id: string; doc_id: string | null; heading_path: string | null;
-  block_type: string | null; content: string; parent_id: string | null; parent_content: string
-}
-export interface GuidelineSearch { query: string; model: string | null; count: number; cached: boolean; results: GuidelineHit[] }
-
-export const searchKnowledge = (query: string, topk = 5, doc?: string) =>
-  api<GuidelineSearch>('/knowledge/search?q=' + encodeURIComponent(query) + '&topk=' + topk + (doc ? '&doc=' + encodeURIComponent(doc) : ''))
-export const getGuidelines = (encounterId: string, topk = 5) =>
-  api<GuidelineSearch>('/encounters/' + encounterId + '/guidelines?topk=' + topk)
-export const getKnowledgeHealth = () => api<{ status: string }>('/knowledge/health')
-
 export interface ReasonablenessTerm {
   id: string; std_term: string; raw_text: string; category: string; negated: boolean; certainty: string;
   kind: string; span_start: number; span_end: number; retrieval_keys: string[];

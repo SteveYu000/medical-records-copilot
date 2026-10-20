@@ -22,7 +22,7 @@ describe('completion input lifecycle', () => {
     const handlers = callbacks(); coordinator = new CompletionCoordinator('document', handlers)
     coordinator.changed()
     await vi.advanceTimersByTimeAsync(150)
-    expect(handlers.candidates).toHaveBeenCalledWith(expect.objectContaining({ status: 'ready' }), true)
+    expect(handlers.candidates).toHaveBeenCalledWith(expect.objectContaining({ status: 'ready' }))
     const request = vi.mocked(candidateStreamRequest).mock.calls[0]![1]
     expect(request.remaining_budget_ms).toBe(COMPLETION_DEADLINE_MS - 150)
     expect(candidateStreamRequest).toHaveBeenCalledTimes(1)
@@ -30,7 +30,7 @@ describe('completion input lifecycle', () => {
 
   it('ignores a response delivered after the completion deadline', async () => {
     vi.mocked(candidateStreamRequest).mockImplementation((_doc, body) => new Promise(resolve => {
-      setTimeout(() => resolve({ ...result(body), candidates: [{ id: 'term', text: '神志清楚', replace_chars: 1, mutual_group: null, fact_ids: [] }] }), COMPLETION_DEADLINE_MS)
+      setTimeout(() => resolve({ ...result(body), candidates: [{ id: 'term', text: '神志清楚', replace_chars: 1, fact_ids: [] }] }), COMPLETION_DEADLINE_MS)
     }))
     const handlers = callbacks(); coordinator = new CompletionCoordinator('document', handlers)
     coordinator.changed(); await vi.advanceTimersByTimeAsync(COMPLETION_DEADLINE_MS + 300)

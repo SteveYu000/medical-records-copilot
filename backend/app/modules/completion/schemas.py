@@ -25,8 +25,6 @@ class CompletionContext(BaseModel):
     cursor: int = Field(ge=0, le=1000000)
     snapshot_id: str | None = Field(default=None, max_length=36)
     document_sections: list[SectionContext] = Field(default_factory=list, max_length=6)
-    # Compatibility only; completion neither reads nor depends on the term list.
-    term_version: int | None = Field(default=None, ge=0, deprecated=True)
     remaining_budget_ms: int = Field(default=8000, ge=1, le=15000)
 
 

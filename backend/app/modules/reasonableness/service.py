@@ -24,15 +24,16 @@ from app.modules.clinical_facts.models import ClinicalFact
 from app.modules.documents.models import ClinicalDocument
 from app.modules.documents.service import require_document
 from app.modules.history import service as history_service
-from app.modules.patients.models import Encounter
 from app.modules.knowledge import service as knowledge
-from app.modules.reasonableness import evidence_graph, prompts, retrieval, scoring, text_ai, web_search
+from app.modules.patients.models import Encounter
+from app.modules.reasonableness import evidence_graph, prompts, retrieval, scoring, web_search
 from app.modules.reasonableness.models import (
     ReasonablenessFinding,
     ReasonablenessGuideline,
     ReasonablenessRun,
     ReasonablenessTerm,
 )
+from app.modules.text_model import structured as text_ai
 
 log = logging.getLogger(__name__)
 
@@ -350,7 +351,7 @@ def _cosine(a: list[float], b: list[float]) -> float:
 
     if not a or not b:
         return 0.0
-    dot = sum(x * y for x, y in zip(a, b))
+    dot = sum(x * y for x, y in zip(a, b, strict=False))
     norm_a = math.sqrt(sum(x * x for x in a))
     norm_b = math.sqrt(sum(y * y for y in b))
     return dot / (norm_a * norm_b) if norm_a and norm_b else 0.0
@@ -390,7 +391,7 @@ def _web_guidelines(query_terms: list[str], query: str) -> list[dict]:
         vectors = []
     if len(vectors) == len(descriptions) + 1:
         query_vec = vectors[0]
-        for (name, _text), vector in zip(descriptions.items(), vectors[1:]):
+        for (name, _text), vector in zip(descriptions.items(), vectors[1:], strict=False):
             similarity[name] = _cosine(query_vec, vector)
 
     items: list[dict] = []

@@ -77,14 +77,14 @@ defineExpose({ save })
     <div class="course-heading"><strong>{{ date(document.updated_at ?? 0) }}</strong><b>{{ title }}</b></div>
     <template v-if="editable">
       <p class="paper-edit-hint muted">正文支持候选词和灰色续写：↑↓ 选择 · Enter 接受候选 · Tab 接受续写 · Esc 关闭 · Ctrl/Cmd+Z 撤销。</p>
-      <p class="paper-edit-hint muted">候选词与灰色续写由大模型生成；候选最多等待 3 秒，继续输入时停止旧请求。</p>
-      <p v-if="readonly && !busy" class="paper-edit-hint muted">请先完成当前操作并保存助手区修改，再编辑正文。</p>
+      <p class="paper-edit-hint muted">候选最多等待 3 秒，继续输入时停止旧请求；所有建议均需主动采纳。</p>
+      <p v-if="readonly && !busy" class="paper-edit-hint muted">正在处理本次记录，完成后可继续编辑正文。</p>
       <div v-for="part in draftDocument.sections" :key="part.id" class="paper-edit-section">
         <label :for="'paper-edit-' + part.id"><strong>{{ part.title }}：</strong></label>
         <DocumentEditor :key="document.id + '/' + editorEpoch + '/' + part.id"
-          :ref="value => registerEditor(part.id, value)" :document="draftDocument" :single-section="part.id"
+          :ref="value => registerEditor(part.id, value)" :document="draftDocument" :section-id="part.id"
           :input-id="'paper-edit-' + part.id" :label="part.title"
-          :active="!busy && !readonly" :readonly="busy || readonly" @error="error = $event" />
+          :readonly="busy || readonly" @error="error = $event" />
       </div>
       <div class="paper-edit-section">
         <label for="paper-pending-note"><strong>未处理事项：</strong></label>
@@ -98,6 +98,7 @@ defineExpose({ save })
       <p v-if="error" class="paper-edit-error" role="alert">{{ error }}</p>
     </template>
     <template v-else>
+      <p v-if="document.generation && !document.confirmation" class="paper-draft-label">自动生成草稿 · {{ document.generation.fact_count }} 条来源事实 · 待医生核对</p>
       <p v-for="part in document.sections" :key="part.id"><strong>{{ part.title }}：</strong>{{ part.text || '［本次未记录］' }}</p>
       <div v-if="document.pending_note" class="paper-note">未处理事项：{{ document.pending_note }}</div>
     </template>

@@ -31,9 +31,11 @@ class DocumentSave(BaseModel):
     pending_note: str = Field(default="", max_length=2000)
 
 
-class DocumentGenerate(BaseModel):
+class DocumentOrganize(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     expected_revision: int = Field(ge=0)
-    snapshot_id: str
+    expected_input_revision: int = Field(ge=0)
+    request_key: str = Field(min_length=1, max_length=80)
 
 
 class DocumentConfirm(BaseModel):

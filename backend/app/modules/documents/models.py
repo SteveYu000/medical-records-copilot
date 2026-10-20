@@ -47,3 +47,23 @@ class DocumentConfirmation(Base):
     created_at: Mapped[float] = mapped_column(Float, default=time.time)
     patient_context: Mapped[dict] = mapped_column(JSON)
     export_text: Mapped[str] = mapped_column(Text)
+
+
+class DocumentGeneration(Base):
+    __tablename__ = "document_generations"
+    __table_args__ = (UniqueConstraint("actor_id", "request_key"),
+                      UniqueConstraint("document_id", "document_revision"))
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    document_id: Mapped[str] = mapped_column(ForeignKey("clinical_documents.id"), index=True)
+    round_id: Mapped[str] = mapped_column(ForeignKey("rounds.id"))
+    actor_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    request_key: Mapped[str] = mapped_column(String(80))
+    input_revision: Mapped[int] = mapped_column()
+    document_revision: Mapped[int] = mapped_column()
+    source_signature: Mapped[str] = mapped_column(String(64))
+    sources: Mapped[list] = mapped_column(JSON)
+    fact_ids: Mapped[list] = mapped_column(JSON)
+    extractor: Mapped[str] = mapped_column(String(80))
+    model_id: Mapped[str | None] = mapped_column(String(200))
+    warnings: Mapped[list] = mapped_column(JSON)
+    created_at: Mapped[float] = mapped_column(Float, default=time.time)

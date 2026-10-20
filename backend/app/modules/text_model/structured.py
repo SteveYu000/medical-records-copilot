@@ -1,4 +1,4 @@
-"""结构化文本模型调用，供 S1/S2/S4/S5 使用。
+"""Shared structured text-model adapter for extraction and review.
 
 支持两种协议（`TEXT_MODEL_PROTOCOL`）：
 - `responses`：OpenAI Responses API（`POST <base>/responses`，json_schema 结构化输出）。
