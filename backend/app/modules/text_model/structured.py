@@ -108,11 +108,14 @@ def _chat_structured(config, system: str, text: str, schema: dict, headers: dict
 
 
 def structured(system: str, user: str, schema: dict, *, name: str = "reasonableness",
-               seed: int | None = None, max_output_tokens: int = 2048) -> dict:
+               seed: int | None = None, max_output_tokens: int = 2048,
+               timeout_seconds: float | None = None) -> dict:
     """调用文本模型并返回符合 `schema` 的 JSON 对象。"""
     if not available():
         raise AiUnavailable("未配置 HTTP 文本模型")
     config = get_settings()
+    if timeout_seconds is not None:
+        config = config.model_copy(update={"text_model_timeout_seconds": min(config.text_model_timeout_seconds, timeout_seconds)})
     text = user if seed is None else f"{user}\n\n[score_seed]={seed}"
     headers = {"Authorization": f"Bearer {config.text_model_api_key}"} if config.text_model_api_key else {}
     if config.text_model_protocol == "chat":

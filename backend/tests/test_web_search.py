@@ -119,6 +119,35 @@ def test_dictionary_caches_negative_result(tmp_path):
     assert dictionary.search_entity_descriptions(["不存在"]) == {}
 
 
+def test_historical_negative_cache_does_not_hide_reachable_terms(tmp_path):
+    path = tmp_path / "cached.json"
+    path.write_text(json.dumps({"药物术语": None}), encoding="utf-8")
+
+    class Searcher:
+        def search_entity_descriptions(self, names):
+            return {name: name + "的公开摘要" for name in names}
+
+    dictionary = web_search.EncyclopediaDictionary(cache_file=path, searcher=Searcher())
+    assert dictionary.lookup_word("药物术语") == "药物术语的公开摘要"
+
+
+def test_negative_cache_retries_after_bounded_backoff(tmp_path, monkeypatch):
+    clock = [100.0]
+    calls = []
+    monkeypatch.setattr(web_search.time, "monotonic", lambda: clock[0])
+
+    class Searcher:
+        def search_entity_descriptions(self, names):
+            calls.extend(names)
+            return {} if len(calls) == 1 else {names[0]: "术语摘要"}
+
+    dictionary = web_search.EncyclopediaDictionary(cache_file=tmp_path / "cached.json", searcher=Searcher())
+    assert dictionary.lookup_word("术语") is None
+    assert dictionary.lookup_word("术语") is None and len(calls) == 1
+    clock[0] += 61
+    assert dictionary.lookup_word("术语") == "术语摘要" and len(calls) == 2
+
+
 def test_web_guidelines_filters_by_similarity(monkeypatch):
     monkeypatch.setattr(service, "get_settings",
                         lambda: Settings(reasonableness_web_sim_threshold=0.5))
@@ -184,7 +213,7 @@ def test_web_searcher_deduplicates_and_skips_blank_entities(monkeypatch):
 
 def test_dictionary_reads_persisted_cache_without_fetching(tmp_path):
     cache_file = tmp_path / "cache.json"
-    cache_file.write_text(json.dumps({"脑膜瘤": "缓存摘要", "不存在": None}, ensure_ascii=False), encoding="utf-8")
+    cache_file.write_text(json.dumps({"脑膜瘤": "缓存摘要"}, ensure_ascii=False), encoding="utf-8")
 
     class _Searcher(web_search.WebSearcher):
         def search_entity_description(self, query):
@@ -192,8 +221,7 @@ def test_dictionary_reads_persisted_cache_without_fetching(tmp_path):
 
     dictionary = web_search.EncyclopediaDictionary(cache_file=cache_file, searcher=_Searcher())
     assert dictionary.lookup_word("脑膜瘤") == "缓存摘要"
-    assert dictionary.lookup_word("不存在") is None
-    assert dictionary.search_entity_descriptions(["脑膜瘤", "不存在"]) == {"脑膜瘤": "缓存摘要"}
+    assert dictionary.search_entity_descriptions(["脑膜瘤"]) == {"脑膜瘤": "缓存摘要"}
 
 
 def test_dictionary_fetches_only_missing_entries(tmp_path):

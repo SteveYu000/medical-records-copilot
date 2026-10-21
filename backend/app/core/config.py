@@ -64,6 +64,11 @@ class Settings(BaseSettings):
     cache_enabled: bool = True
     knowledge_cache_ttl_seconds: int = 300
     cache_max_value_bytes: int = 262144
+    document_normalization_enabled: bool = True
+    document_normalization_web_enabled: bool = True
+    document_normalization_max_terms: int = Field(default=4, ge=1, le=8)
+    document_normalization_model_timeout_seconds: int = Field(default=30, ge=5, le=120)
+    document_local_knowledge_path: str = ""  # Empty: use the existing PDF chunk-source configuration.
     # 病历合理性审查（每 N 秒一轮，默认 5 分钟）；间隔可按科室覆盖，如 "神经外科:300,内科:600"
     reasonableness_enabled: bool = True
     review_interval_seconds: int = 300

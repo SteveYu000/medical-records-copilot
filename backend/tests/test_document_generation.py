@@ -10,6 +10,63 @@ from app.modules.documents.service import plain_document
 from app.modules.rounds.models import Round
 
 
+def test_generation_normalizes_draft_and_persists_evidence_without_editing_input(client, environment, monkeypatch):
+    from app.core.config import get_settings
+    from app.modules.documents import normalization_evidence
+
+    encounter, round_item, document = prepare(client, text="嗯，病人说，神智清楚，右上肢肌力3级啊。拟明日复查CT。")
+    settings = get_settings()
+    monkeypatch.setattr(settings, "text_model_provider", "http")
+    monkeypatch.setattr(settings, "text_model_name", "fixture")
+    references = [{"id": f"e{i}", "term": "神志清楚", "text": "规范术语为神志清楚。",
+        "source": source, "title": source, "url": "", "reference": str(i)}
+        for i, source in enumerate(["knowledge_base", "web_search"])]
+    retrieved = []
+
+    def retrieve(terms, excluded):
+        retrieved.extend(terms)
+        return references, []
+
+    def model(system, user, schema, **kwargs):
+        data = json.loads(user)
+        if kwargs["name"] == "clinical_fact_extraction":
+            return {"facts": [{"id": item["id"], **{key: extraction._classification(item["text"])[key]
+                for key in extraction.FIELDS}} for item in data["clauses"]]}
+        if kwargs["name"] == "document_wording_proposals":
+            return {"edits": [{"unit_id": "0", "original": "神智清楚", "replacement": "神志清楚",
+                "kind": "terminology", "reason": "术语同音误词"}]}
+        return {"decisions": [{"id": "c0", "supported": True, "reason": "术语核对一致", "evidence": [
+            {"evidence_id": item["id"], "quote": "规范术语为神志清楚。"} for item in references]}]}
+
+    monkeypatch.setattr(normalization_evidence, "retrieve", retrieve)
+    monkeypatch.setattr(extraction.text_ai, "structured", model)
+    response = organize(client, document, round_item)
+    assert response.status_code == 200, response.text
+    doc = response.json()["document"]
+    text = "".join(section["text"] for section in doc["sections"])
+    assert "神志清楚，右上肢肌力3级。" in text and "神智" not in text and "嗯" not in text
+    assert "拟明日复查CT。" in text
+    assert retrieved == ["神志清楚"]
+    report = doc["generation"]["normalization"]
+    assert len(report["changes"]) == 1 and len(report["evidence"]) == 2
+    assert client.get(f"/api/rounds/{round_item['id']}").json()["input_text"] == round_item["input_text"]
+    facts = client.get(f"/api/encounters/{encounter['id']}/facts").json()["items"]
+    assert any("神智清楚" in fact["statement"] for fact in facts) and all(fact["status"] == "pending" for fact in facts)
+    assert client.get(f"/api/documents/{doc['id']}").json()["generation"]["normalization"] == report
+    assert organize(client, document, round_item).json()["reused"]
+    assert retrieved == ["神志清楚"]
+    confirmed = client.post(f"/api/documents/{doc['id']}/confirm", json={"expected_revision": 1, "acknowledged": True})
+    assert confirmed.status_code == 200 and "神志清楚" in confirmed.json()["text"]
+
+
+def test_only_fillers_do_not_produce_empty_clinical_documents(client, environment):
+    _, round_item, document = prepare(client, text="嗯。啊。")
+    response = organize(client, document, round_item)
+    assert response.status_code == 422
+    with environment() as db:
+        assert db.scalar(select(func.count()).select_from(ClinicalFact)) == 0
+
+
 def prepare(client, *, key="generation", text="患者诉头痛1天。否认呕吐。右上肢肌力3级。考虑脑出血。拟明日复查头颅CT。", kind="rounds"):
     encounter = client.get("/api/encounters").json()["items"][0]
     round_item = client.post("/api/rounds", json={"encounter_id": encounter["id"], "client_key": key}).json()

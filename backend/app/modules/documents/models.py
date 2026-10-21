@@ -66,4 +66,5 @@ class DocumentGeneration(Base):
     extractor: Mapped[str] = mapped_column(String(80))
     model_id: Mapped[str | None] = mapped_column(String(200))
     warnings: Mapped[list] = mapped_column(JSON)
+    normalization: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[float] = mapped_column(Float, default=time.time)

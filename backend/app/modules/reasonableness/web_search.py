@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from pathlib import Path
@@ -125,7 +126,7 @@ class WebSearcher:
             return {}
         with ThreadPoolExecutor(max_workers=min(8, len(names))) as pool:
             results = list(pool.map(self.search_entity_description, names))
-        return {name: text for name, text in zip(names, results) if text}
+        return {name: text for name, text in zip(names, results, strict=True) if text}
 
 
 class EncyclopediaDictionary:
@@ -135,21 +136,25 @@ class EncyclopediaDictionary:
         path = cache_file or get_settings().reasonableness_web_cache_file or "data/web_description_cache.json"
         self.cache_file = Path(path)
         self.searcher = searcher or WebSearcher()
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self.cache: dict[str, str | None] = self._load()
+        self._miss_at: dict[str, float] = {}
 
     def _load(self) -> dict[str, str | None]:
         try:
             if self.cache_file.is_file():
-                return json.loads(self.cache_file.read_text(encoding="utf-8"))
+                loaded = json.loads(self.cache_file.read_text(encoding="utf-8"))
+                # A failed historical request must not permanently hide a term that is reachable now.
+                return {key: value for key, value in loaded.items() if isinstance(value, str) and value}
         except Exception as exc:  # noqa: BLE001
             log.warning("读取网络检索缓存失败：%s", exc)
         return {}
 
     def _save(self) -> None:
         try:
-            self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-            self.cache_file.write_text(json.dumps(self.cache, ensure_ascii=False), encoding="utf-8")
+            with self._lock:
+                self.cache_file.parent.mkdir(parents=True, exist_ok=True)
+                self.cache_file.write_text(json.dumps(self.cache, ensure_ascii=False), encoding="utf-8")
         except Exception as exc:  # noqa: BLE001
             log.warning("写入网络检索缓存失败：%s", exc)
 
@@ -157,33 +162,38 @@ class EncyclopediaDictionary:
         name = (word or "").strip()
         if not name:
             return None
-        if name in self.cache:
-            return self.cache[name]
-        text = self.searcher.search_entity_description(name)
-        with self._lock:
-            self.cache[name] = text
-        self._save()
-        return text
+        return self.search_entity_descriptions([name]).get(name)
 
     def search_entity_descriptions(self, words: list[str]) -> dict[str, str]:
         names = list(dict.fromkeys(w for w in words if w and w.strip()))
         if not names:
             return {}
-        missing = [w for w in names if w not in self.cache]
+        now = time.monotonic()
+        with self._lock:
+            missing = [w for w in names if not self.cache.get(w)
+                       and now - self._miss_at.get(w, float("-inf")) >= 60]
         if missing:
             fetched = self.searcher.search_entity_descriptions(missing)
             with self._lock:
                 for name in missing:
                     self.cache[name] = fetched.get(name)
+                    if not self.cache[name]:
+                        self._miss_at[name] = time.monotonic()
+                    else:
+                        self._miss_at.pop(name, None)
             self._save()
-        return {name: self.cache[name] for name in names if self.cache.get(name)}
+        with self._lock:
+            return {name: self.cache[name] for name in names if self.cache.get(name)}
 
 
 _dictionary: EncyclopediaDictionary | None = None
+_dictionary_lock = threading.Lock()
 
 
 def dictionary() -> EncyclopediaDictionary:
     global _dictionary
     if _dictionary is None:
-        _dictionary = EncyclopediaDictionary()
+        with _dictionary_lock:
+            if _dictionary is None:
+                _dictionary = EncyclopediaDictionary()
     return _dictionary

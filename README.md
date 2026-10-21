@@ -8,6 +8,8 @@
 
 自动补全的候选优先使用当前就诊采纳记忆和可选指南短语 Trie，未命中时通过 Responses 文本模型生成；灰色续写由模型生成并核对来源。候选最多等待 3 秒，续写在继续输入时立即取消。未配置模型时仍可编辑；事实整理会透明地使用原文规则。配置、接口和公开病例评估方法见[自动补全说明](docs/autocomplete.md)。
 
+生成草稿时会清理明确语气词和口语称谓，并结合本地知识库与现有联网术语检索核对疑似识别误词。书写页和审查页展示原文、整理后文字、引用及待核对项；原始转写和来源事实保留。配置和实现范围见[病历术语与书写规范化](docs/document-normalization.md)。升级执行 `python -m alembic upgrade head`，迁移 `j0k1l2m3n4o5` 为生成记录新增规范化留档字段。
+
 ## 快速启动：Windows 本地测试
 
 要求 Python 3.12+、Node.js 22.12+、FFmpeg（包含 libopus）、ffprobe。前端面向新版 Chrome、Firefox、Safari 和 Edge；录音只能在 localhost 或 HTTPS 上运行。本地模式使用 SQLite 和独立轮询 Worker，无需安装 Redis、Docker 或 GPU。macOS、Linux 的启动方式与验证范围见[跨平台说明](docs/browser-compatibility.md)。

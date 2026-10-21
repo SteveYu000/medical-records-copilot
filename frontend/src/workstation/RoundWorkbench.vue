@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import { analyzeImaging, api, json, type Round } from '../api'
 import type { ClinicalDocument, DocumentConfirmation } from '../completion/types'
 import RecordingPanel from './RecordingPanel.vue'
+import NormalizationReview from './NormalizationReview.vue'
 import Icon from './Icon.vue'
 import type { useWorkspace } from './useWorkspace'
 
@@ -62,7 +63,7 @@ async function saveAll() {
 }
 async function generateDocument() {
   if (busy.value || !canWrite.value) throw new Error('当前记录不能整理，请新建病历后重试')
-  busy.value = true; saveStatus.value = '正在抽取事实并生成病历…'
+  busy.value = true; saveStatus.value = '正在抽取事实、核对术语并规范病历…'
   try {
     await saveInput()
     const doc = props.document
@@ -75,11 +76,11 @@ async function generateDocument() {
       '/documents/' + doc.id + '/organize', json('POST', {
         expected_revision: doc.revision, expected_input_revision: currentRound.value!.input_revision,
         request_key: generationRequest.key,
-      }), 150000)
+      }), 300000)
     generationRequest = null
     emit('saved', result.document)
     saveStatus.value = '草稿已生成并保存'
-    message.value = `已抽取 ${result.generation.fact_count} 条事实并生成${typeNames[props.documentType]}草稿，请进入编辑核对。`
+    message.value = `已整理 ${result.generation.fact_count} 条来源记录并生成${typeNames[props.documentType]}草稿，请核对术语与正文。`
       + result.generation.warnings.join('')
     return result.document
   } catch (error) { saveStatus.value = '整理未完成，可重试'; throw error }
@@ -149,6 +150,8 @@ defineExpose({ save: saveAll, generateDocument, openVersions,
       <textarea id="round-input" v-model="inputText" rows="10" maxlength="15000" :disabled="blocked || !canWrite"
         placeholder="输入本次查房内容，或在上方录音后核对转写" @input="markInputDirty"></textarea>
       <p v-if="document?.round_id === currentRound?.id && document?.generation" class="inline-notice">已生成草稿 · {{ document.generation.fact_count }} 条来源事实，待医生核对。</p>
+      <NormalizationReview v-if="document?.round_id === currentRound?.id && document?.generation?.normalization?.mode"
+        :report="document.generation.normalization" :warnings="document.generation.warnings" />
       <details class="imaging-details">
         <summary>影像输入 · 多模态影像模型<span class="badge badge-neutral">{{ imagingResult ? '已生成结论' : '未使用' }}</span></summary>
         <label class="field-label" for="imaging-file">影像文件（CT / MRI / X 光）</label>

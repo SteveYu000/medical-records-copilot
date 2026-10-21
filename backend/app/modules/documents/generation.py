@@ -10,6 +10,7 @@ from app.core.errors import fail
 from app.modules.audit.service import audit
 from app.modules.clinical_facts import extraction
 from app.modules.clinical_facts.service import generation_sources, persist_extracted
+from app.modules.documents import normalization
 from app.modules.documents.models import DocumentGeneration
 from app.modules.documents.schemas import DocumentSave, DocumentSection
 from app.modules.documents.service import (
@@ -34,7 +35,8 @@ def latest_generation(db, item):
 def generation_view(item):
     return {"id": item.id, "input_revision": item.input_revision, "document_revision": item.document_revision,
             "fact_ids": item.fact_ids, "fact_count": len(item.fact_ids), "extractor": item.extractor,
-            "model_id": item.model_id, "warnings": item.warnings, "created_at": item.created_at}
+            "model_id": item.model_id, "warnings": item.warnings, "created_at": item.created_at,
+            "normalization": item.normalization or {}}
 
 
 def _repeated(db, user, item, body):
@@ -50,6 +52,9 @@ def _repeated(db, user, item, body):
 
 
 def prepare(db, user, document_id, body):
+    from app.modules.patients.models import Patient
+    from app.modules.patients.service import require_encounter
+
     item = require_document(db, user, document_id)
     if item.owner_id != user.id or not item.round_id:
         fail(403, "只能整理本人本次查房的病历")
@@ -59,7 +64,10 @@ def prepare(db, user, document_id, body):
         return repeated
     if item.revision != body.expected_revision or round_item.input_revision != body.expected_input_revision:
         fail(409, "病历或本次输入已改变，请保存后重新整理")
-    return {"sources": sources, "source_signature": signature(sources)}
+    encounter = require_encounter(db, user, item.encounter_id)
+    patient = db.get(Patient, encounter.patient_id)
+    return {"sources": sources, "source_signature": signature(sources),
+            "excluded": [patient.name, patient.hospital_no, patient.id, encounter.id, user.name]}
 
 
 def run(db, user, document_id, body):
@@ -69,6 +77,9 @@ def run(db, user, document_id, body):
     # Release read transactions before waiting for a remote model. Revalidate on write.
     db.commit()
     result = extraction.extract(prepared["sources"])
+    wording = normalization.normalize(result["facts"], excluded=prepared["excluded"])
+    if not any(text.strip() for text in wording["texts"].values()):
+        fail(422, "去除语气词后没有有效记录，请补充本次病情再整理")
     db.expire_all()
     item = require_document(db, user, document_id, lock=True)
     round_item, sources = generation_sources(db, user, item.round_id, lock=True)
@@ -82,12 +93,13 @@ def run(db, user, document_id, body):
     template = TEMPLATES[item.document_type]
     supported = {key for key, _ in template}
     sections = {key: [] for key, _ in template}
-    for fact in facts:
+    for fact, unit in zip(facts, result["facts"], strict=True):
         target = fact["section"]
         if target not in supported:
             target = "course" if "course" in supported else "subjective"
-        if fact["statement"] not in sections[target]:
-            sections[target].append(fact["statement"])
+        text = wording["texts"][unit["id"]]
+        if text and text not in sections[target]:
+            sections[target].append(text)
     saved = save_document(db, user, item.id, DocumentSave(expected_revision=body.expected_revision,
         snapshot_id=None, pending_note=item.pending_note,
         sections=[DocumentSection(id=key, editor_json=plain_document("\n".join(sections[key]))) for key, _ in template]))
@@ -95,12 +107,15 @@ def run(db, user, document_id, body):
         request_key=body.request_key, input_revision=round_item.input_revision,
         document_revision=saved["revision"], source_signature=prepared["source_signature"],
         sources=sources, fact_ids=[fact["id"] for fact in facts], extractor=result["extractor"],
-        model_id=result["model_id"], warnings=result["warnings"])
+        model_id=result["model_id"], warnings=list(dict.fromkeys(result["warnings"] + wording["warnings"])),
+        normalization=wording["report"])
     db.add(generation)
     db.flush()
     audit(db, user.id, "document_auto_generate", "document_generation", generation.id,
           document_id=item.id, revision=saved["revision"], input_revision=round_item.input_revision,
-          fact_count=len(facts), extractor=result["extractor"])
+          fact_count=len(facts), extractor=result["extractor"],
+          normalized_count=len(wording["report"]["changes"]),
+          terminology_pending=len(wording["report"]["suggestions"]))
     saved["generation"] = generation_view(generation)
     return {"document": saved, "generation": generation_view(generation), "reused": False}
 

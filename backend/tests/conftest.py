@@ -22,6 +22,8 @@ def environment(tmp_path, monkeypatch):
     monkeypatch.setenv("COOKIE_SECURE", "false")
     monkeypatch.setenv("TEXT_MODEL_PROVIDER", "disabled")
     monkeypatch.setenv("COMPLETION_CORPUS_ENABLED", "false")
+    monkeypatch.setenv("DOCUMENT_NORMALIZATION_ENABLED", "true")
+    monkeypatch.setenv("DOCUMENT_NORMALIZATION_WEB_ENABLED", "false")
     get_settings.cache_clear()
     asr_provider.cache_clear()
     all_models()

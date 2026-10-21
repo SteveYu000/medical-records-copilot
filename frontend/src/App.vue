@@ -6,6 +6,7 @@ import { useWorkspace } from './workstation/useWorkspace'
 import Icon from './workstation/Icon.vue'
 import PaperEditor from './workstation/PaperEditor.vue'
 import ReasonablenessPanel from './workstation/ReasonablenessPanel.vue'
+import NormalizationReview from './workstation/NormalizationReview.vue'
 import RoundWorkbench from './workstation/RoundWorkbench.vue'
 import InpatientManagement from './workstation/InpatientManagement.vue'
 import SystemAdmin from './workstation/SystemAdmin.vue'
@@ -426,7 +427,11 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
         </template>
       </div>
       <div v-show="dockTab === 'review'" id="dock-panel-review" class="dock-review" role="tabpanel" aria-labelledby="dock-tab-review">
-        <div class="review-content"><ReasonablenessPanel :key="(readerDocument?.id ?? 'none') + '/' + readerDocument?.revision" ref="reviewPanel" :document-id="readerDocument?.id" :document="readerDocument" @busy="reviewBusy = $event" /></div>
+        <div class="review-content">
+          <NormalizationReview v-if="readerDocument?.generation?.normalization?.mode" class="review-normalization"
+            :report="readerDocument.generation.normalization" :warnings="readerDocument.generation.warnings" />
+          <ReasonablenessPanel :key="(readerDocument?.id ?? 'none') + '/' + readerDocument?.revision" ref="reviewPanel" :document-id="readerDocument?.id" :document="readerDocument" @busy="reviewBusy = $event" />
+        </div>
         <div class="work-footer"><div><span class="save-mark" :class="{ saved: Boolean(readerDocument?.confirmation) }"></span><span>{{ readerDocument?.confirmation ? '本次编辑已完成' : reviewBusy ? '正在审查…' : editMode === 'review' ? '请核对审查提示' : '请先完成并审查' }}</span></div>
           <button id="finish-editing" class="button button-primary" :disabled="editMode !== 'review' || !readerDocument || contextLocked || reviewBusy" @click="perform(finishEditing)">完成本次编辑</button></div>
       </div>

@@ -14,7 +14,11 @@ createServer(async (request, response) => {
   try { context = JSON.parse(payload.input[0].content[0].text) } catch { context = {} }
   const source = context.sources?.find(item => item.text.includes('神志清楚'))
   let answer
-  if (context.clauses) {
+  if (payload.text?.format?.name === 'document_wording_proposals') {
+    answer = { edits: [] }
+  } else if (payload.text?.format?.name === 'document_wording_review') {
+    answer = { decisions: [] }
+  } else if (context.clauses) {
     answer = { facts: context.clauses.map(clause => {
       const plan = /拟|计划|建议/.test(clause.text)
       return { id: clause.id, section: plan ? 'plan' : /神志|意识|瞳孔|肌力|查体/.test(clause.text) ? 'objective'
