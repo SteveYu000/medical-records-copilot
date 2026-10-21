@@ -1,5 +1,7 @@
 from sqlalchemy import exists, func, or_, select
 
+from app.core.config import get_settings
+from app.core.db import new_id
 from app.core.errors import fail
 from app.modules.patients.models import Encounter, EncounterGrant, Patient
 
@@ -69,3 +71,41 @@ def upsert_hospital_encounter(db, record, user_ids):
         if user_id not in present:
             db.add(EncounterGrant(encounter_id=encounter.id, user_id=user_id))
     return encounter
+
+
+def create_local_encounter(db, user, data):
+    """创建本地测试患者与住院记录，仅当前账号可见；生产环境拒绝。"""
+    from datetime import date, datetime
+    import time
+
+    if get_settings().app_env == "production":
+        fail(403, "生产环境患者由医院系统同步，不能手工新建")
+    name = data.name.strip()
+    if not name:
+        fail(422, "请输入患者姓名")
+    sex = (data.sex or "未知").strip()
+    if sex not in {"男", "女", "未知"}:
+        fail(422, "性别应为男、女或未知")
+    birth_date = data.birth_date.strip()
+    if birth_date:
+        try:
+            datetime.strptime(birth_date, "%Y-%m-%d")
+        except ValueError:
+            fail(422, "出生日期格式应为 YYYY-MM-DD")
+    hospital_no = data.hospital_no.strip() or f"LOCAL-{date.today():%Y%m%d}-{new_id()[:6].upper()}"
+    if db.scalar(select(Patient).where(Patient.hospital_no == hospital_no)):
+        fail(409, "住院号已存在")
+    department = data.department.strip() or user.department or "未分配科室"
+    admitted_at = data.admitted_at.strip() or datetime.now().astimezone().isoformat(timespec="seconds")
+    patient = Patient(external_id=f"local-{new_id()}", hospital_no=hospital_no, name=name,
+                      sex=sex, birth_date=birth_date)
+    db.add(patient)
+    db.flush()
+    encounter = Encounter(external_id=f"local-{new_id()}", patient_id=patient.id,
+                          department=department, ward=data.ward.strip(), bed=data.bed.strip(),
+                          admitted_at=admitted_at, discharged_at=None, synced_at=time.time())
+    db.add(encounter)
+    db.flush()
+    db.add(EncounterGrant(encounter_id=encounter.id, user_id=user.id))
+    db.flush()
+    return encounter_view(db, encounter)

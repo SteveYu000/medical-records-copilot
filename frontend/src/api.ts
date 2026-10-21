@@ -31,6 +31,12 @@ export interface Encounter {
   id: string; patient_id: string; name: string; hospital_no: string; sex: string; birth_date: string;
   ward: string; bed: string; department: string; admitted_at: string; synced_at: number;
 }
+export interface NewEncounterInput {
+  name: string; sex?: string; birth_date?: string; hospital_no?: string;
+  department?: string; ward?: string; bed?: string; admitted_at?: string;
+}
+export const createEncounter = (input: NewEncounterInput) =>
+  api<Encounter>('/encounters', json('POST', input))
 export interface Round {
   id: string; encounter_id: string; owner_id: string; status: string; created_at: number;
   occurred_at: number | null; input_revision: number; input_text: string; updated_at: number;

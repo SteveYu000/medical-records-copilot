@@ -13,6 +13,13 @@ const paths: Record<string, string> = {
   search: 'M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16 M17 17l5 5',
   'chevron-up': 'm6 15 6-6 6 6',
   'chevron-down': 'm6 9 6 6 6-6',
+  user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21a8 8 0 0 1 16 0',
+  clipboard: 'M9 4h6v3H9z M7 5H5v16h14V5h-2 M9 11h6 M9 15h6',
+  'arrow-right': 'M5 12h14 M13 5l7 7-7 7',
+  sparkles: 'M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8z M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z',
+  'log-out': 'M9 21H5V3h4 M16 17l5-5-5-5 M21 12H9',
+  plus: 'M12 5v14 M5 12h14',
+  alert: 'M12 3l9 17H3z M12 9v5 M12 17h.01',
 }
 </script>
 <template><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="paths[name] ?? paths.files" /></svg></template>

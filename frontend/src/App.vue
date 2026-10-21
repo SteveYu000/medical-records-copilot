@@ -330,7 +330,7 @@ onUnmounted(() => { clearTimeout(toastTimer); window.removeEventListener('keydow
       <button :class="{ active: activePage === 'inpatients' }" :aria-current="activePage === 'inpatients' ? 'page' : undefined" :disabled="!user || contextLocked" @click="perform(() => choosePage('inpatients'))">住院管理</button>
       <button :class="{ active: activePage === 'writing' }" :aria-current="activePage === 'writing' ? 'page' : undefined" :disabled="!user || contextLocked" @click="perform(() => choosePage('writing'))">病历书写</button>
       <button v-if="user?.role === 'admin'" :class="{ active: activePage === 'admin' }" :aria-current="activePage === 'admin' ? 'page' : undefined" :disabled="!user || contextLocked" @click="perform(() => choosePage('admin'))">系统管理员界面</button></nav>
-    <div class="header-actions"><button @click="openInfo('connection')">接入状态</button><button @click="openInfo('about')">产品说明</button>
+    <div class="header-actions"><a class="mobile-entry" href="/mobile" target="_blank" rel="noopener">手机端</a><button @click="openInfo('connection')">接入状态</button><button @click="openInfo('about')">产品说明</button>
       <button v-if="user" class="doctor-name" @click="openReauth">{{ user.name }} / {{ user.department }}</button></div>
   </header>
   <div class="emr-ribbon">

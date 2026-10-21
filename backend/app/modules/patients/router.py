@@ -5,7 +5,8 @@ from app.core.db import get_db
 from app.modules.audit.service import audit
 from app.modules.identity.models import User
 from app.modules.identity.service import current_user
-from app.modules.patients.service import encounter_view, list_encounters, require_encounter
+from app.modules.patients.schemas import PatientCreateInput
+from app.modules.patients.service import create_local_encounter, encounter_view, list_encounters, require_encounter
 
 router = APIRouter(prefix="/encounters", tags=["patients"])
 
@@ -22,3 +23,12 @@ def detail(encounter_id: str, user: User = Depends(current_user), db: Session = 
     encounter = require_encounter(db, user, encounter_id)
     audit(db, user.id, "patient_read", "encounter", encounter.id)
     return encounter_view(db, encounter)
+
+
+@router.post("", status_code=201)
+def create(body: PatientCreateInput, user: User = Depends(current_user),
+           db: Session = Depends(get_db, scope="function")):
+    """新建本地测试患者（生产环境由医院系统同步）。"""
+    encounter = create_local_encounter(db, user, body)
+    audit(db, user.id, "patient_create", "encounter", encounter["id"], source="local")
+    return encounter

@@ -1,5 +1,7 @@
 import { createApp } from 'vue'
 import App from './App.vue'
+import MobileApp from './mobile/MobileApp.vue'
 import './style.css'
 
-createApp(App).mount('#app')
+const Root = window.location.pathname.startsWith('/mobile') ? MobileApp : App
+createApp(Root).mount('#app')

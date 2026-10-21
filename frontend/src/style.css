@@ -31,6 +31,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .emr-header .emr-tabs button { height: auto; padding: 0 14px; }
 .header-actions { margin-left: auto; gap: 2px; }
 .header-actions button { white-space: nowrap; }
+.header-actions .mobile-entry { align-self: center; padding: 5px 9px; border: 1px solid var(--line, #d8dee8); border-radius: 7px; color: inherit; text-decoration: none; font-size: 12px; white-space: nowrap; }
+.header-actions .mobile-entry:hover { border-color: #1950f5; color: #1950f5; }
 .emr-main > .clinical-layout {
   display: grid;
   flex: 1;
