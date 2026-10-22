@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot '..\dev-processes.ps1')
 $fixtureRoot = 'C:\dev fixtures\medical-records-copilot'

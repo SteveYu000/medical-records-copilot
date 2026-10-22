@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """病历整合与病名拆分提示词（P1、P2）。
 
 原则：只依据输入事实与检索证据；无证据不臆断；缺口显式标记，不编造；

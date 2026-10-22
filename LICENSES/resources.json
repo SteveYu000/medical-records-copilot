@@ -1,0 +1,103 @@
+{
+  "schema_version": 1,
+  "reviewed_on": "2026-10-22",
+  "project_license": "AGPL-3.0-only",
+  "project_copyright": "Copyright (C) 2026 SteveYu000, happiness-hash and all contributors",
+  "scope": "Project-owned resources use the project license. Third-party material retains its own license and copyright; the project license does not replace them.",
+  "project_resources": [
+    {
+      "path": "frontend/public/brand.png",
+      "license": "AGPL-3.0-only",
+      "basis": "Maintainer confirmed original authorship and permission to release under the project license on 2026-10-22."
+    },
+    {
+      "path": "frontend/public/brand-mobile.png",
+      "license": "AGPL-3.0-only",
+      "basis": "Maintainer confirmed original authorship and permission to release under the project license on 2026-10-22."
+    },
+    {
+      "path": "backend/app/modules/pdf分块/父子分块算法（最终)/output/临床医嘱速查手册-人工转录.jsonl",
+      "license": "AGPL-3.0-only",
+      "basis": "Maintainer confirmed original authorship and permission to release under the project license on 2026-10-22; no contrary third-party copyright or license notice was found in this review."
+    },
+    {
+      "path": "backend/app/modules/pdf分块/父子分块算法（最终)/output/病历书写规范-人工转录.jsonl",
+      "license": "AGPL-3.0-only",
+      "basis": "Maintainer confirmed original authorship and permission to release under the project license on 2026-10-22; no contrary third-party copyright or license notice was found in this review."
+    }
+  ],
+  "excluded_local_resources": [
+    {
+      "path": "backend/app/modules/pdf分块/父子分块算法（最终)/output/data.jsonl",
+      "distribution": "local-only; excluded from the Git working-tree distribution",
+      "license": "NOASSERTION",
+      "project_license_applies": false,
+      "reason": "The file contains an explicit third-party publication copyright statement. No redistribution or relicensing permission has been established.",
+      "publication": {
+        "title": "临床诊疗指南·神经外科学分册",
+        "credited_author": "中华医学会",
+        "publisher": "人民卫生出版社",
+        "publication_date": "2006-12",
+        "isbn": "7-117-08129-5"
+      },
+      "evidence_chunk_ids": [
+        "33e87454204d5d1f#s2",
+        "33e87454204d5d1f#s3",
+        "33e87454204d5d1f#s13",
+        "f12c7c4f72813949#s5"
+      ],
+      "history": "Excluding the current file does not remove copies from earlier Git history."
+    }
+  ],
+  "third_party_datasets": [
+    {
+      "path": "backend/evaluation/public_cases.json",
+      "project_license_applies_to_source_excerpts": false,
+      "attribution_fields": ["title", "attribution", "url", "license_url", "changes"],
+      "cases": [
+        {
+          "id": "severe-tbi-exam",
+          "license": "CC-BY-3.0",
+          "copyright": "Copyright 2024 Chinese Medical Association",
+          "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC13523908/",
+          "license_url": "https://creativecommons.org/licenses/by/3.0/",
+          "verified_license_source": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=13523908&rettype=xml"
+        },
+        {
+          "id": "midbrain-tbi-exam",
+          "license": "CC-BY-4.0",
+          "copyright": "Copyright 2023 The Authors",
+          "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC10349450/",
+          "license_url": "https://creativecommons.org/licenses/by/4.0/",
+          "verified_license_source": "https://link.springer.com/article/10.1186/s12883-023-03331-2"
+        },
+        {
+          "id": "pica-avm-course",
+          "license": "CC-BY-4.0",
+          "copyright": "Copyright 2019 The Authors",
+          "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC7398198/",
+          "license_url": "https://creativecommons.org/licenses/by/4.0/",
+          "verified_license_source": "https://link.springer.com/article/10.1186/s41016-019-0161-z"
+        },
+        {
+          "id": "brain-metastasis-course",
+          "license": "CC-BY-3.0",
+          "copyright": "Copyright 2025 Chinese Journal of Lung Cancer",
+          "source": "https://pmc.ncbi.nlm.nih.gov/articles/PMC11986680/",
+          "license_url": "https://creativecommons.org/licenses/by/3.0/",
+          "verified_license_source": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pmc&id=11986680&rettype=xml"
+        }
+      ]
+    }
+  ],
+  "third_party_inline_assets": [
+    {
+      "path": "frontend/src/workstation/Icon.vue",
+      "scope": "Feather-derived file-plus, bookmark and log-out icon geometry; project component integration remains under the project license.",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2013-2023 Cole Bemis",
+      "source": "https://github.com/feathericons/feather/tree/main/icons",
+      "license_source": "https://github.com/feathericons/feather/blob/main/LICENSE"
+    }
+  ]
+}

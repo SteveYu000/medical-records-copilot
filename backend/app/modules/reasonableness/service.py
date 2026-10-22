@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """病历合理性审查流水线（S1–S6）与持久化。
 
 - S1 病历整合：既往 + 本次 → 统一事实集
@@ -472,7 +475,7 @@ def _merge_web_supplement(web: list[dict], local: list[dict], limit: int = 5) ->
 
 
 def _web_guidelines(query_terms: list[str], query: str) -> list[dict]:
-    """二级检索（网络爬虫，移植 HyKGE search_web）：抓病名在 A+医学百科的摘要，
+    """二级检索：获取病名在固定医学百科的摘要，
     按“查询—摘要”相似度阈值过滤后作为指南依据；无 embedder 时不过滤、保留全部。"""
     settings = get_settings()
     names = list(dict.fromkeys(t for t in query_terms if t and t.strip()))

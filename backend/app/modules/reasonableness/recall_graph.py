@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Build a graph snapshot of the guideline recall chain.
 
 Chain shape: run → term → query → child hit → parent chunk → (guideline if it

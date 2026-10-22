@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Shared structured text-model adapter for extraction and review.
 
 支持两种协议（`TEXT_MODEL_PROTOCOL`）：

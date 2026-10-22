@@ -1,0 +1,1722 @@
+{
+  "schema_version": 1,
+  "scope": "requirements file: requirements.lock",
+  "python_version": "3.12.14",
+  "platform": "win32",
+  "markers_evaluated": false,
+  "excluded_project": "medical-records-copilot",
+  "license_texts": "THIRD_PARTY_NOTICES.txt",
+  "packages": [
+    {
+      "name": "alembic",
+      "requirement": "alembic==1.20.0",
+      "marker": "",
+      "version": "1.20.0",
+      "status": "installed",
+      "license_expression": "MIT",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://alembic.sqlalchemy.org"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://alembic.sqlalchemy.org/en/latest/"
+        },
+        {
+          "label": "Changelog",
+          "url": "https://alembic.sqlalchemy.org/en/latest/changelog.html"
+        },
+        {
+          "label": "Source",
+          "url": "https://github.com/sqlalchemy/alembic/"
+        },
+        {
+          "label": "Issue Tracker",
+          "url": "https://github.com/sqlalchemy/alembic/issues/"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "alembic-1.20.0.dist-info/licenses/LICENSE",
+          "sha256": "6e68d94a03a0e3e327ddf3e86d1ebedc14eece3922022618fc246a36296fd0cc",
+          "byte_length": 1059,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "amqp",
+      "requirement": "amqp==5.4.0",
+      "marker": "",
+      "version": "5.4.0",
+      "status": "installed",
+      "license_expression": null,
+      "license": "BSD",
+      "license_classifiers": [
+        "License :: OSI Approved :: BSD License"
+      ],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "http://github.com/celery/py-amqp"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "amqp-5.4.0.dist-info/licenses/LICENSE",
+          "sha256": "f5ef5f1282eae1931c74645f8719b6c69b3d6a2cf277bfda249a8270cd473af3",
+          "byte_length": 2372,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "annotated-doc",
+      "requirement": "annotated-doc==0.0.5",
+      "marker": "",
+      "version": "0.0.5",
+      "status": "installed",
+      "license_expression": "MIT",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/fastapi/annotated-doc"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://github.com/fastapi/annotated-doc"
+        },
+        {
+          "label": "Repository",
+          "url": "https://github.com/fastapi/annotated-doc"
+        },
+        {
+          "label": "Issues",
+          "url": "https://github.com/fastapi/annotated-doc/issues"
+        },
+        {
+          "label": "Changelog",
+          "url": "https://github.com/fastapi/annotated-doc/release-notes.md"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "annotated_doc-0.0.5.dist-info/licenses/LICENSE",
+          "sha256": "fff170779a6acbf65abdb405c087f1cee1786691e4a96a4034517e4a504a0cdf",
+          "byte_length": 1086,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "annotated-types",
+      "requirement": "annotated-types==0.8.0",
+      "marker": "",
+      "version": "0.8.0",
+      "status": "installed",
+      "license_expression": "MIT",
+      "license": null,
+      "license_classifiers": [
+        "License :: OSI Approved :: MIT License"
+      ],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/annotated-types/annotated-types"
+        },
+        {
+          "label": "Source",
+          "url": "https://github.com/annotated-types/annotated-types"
+        },
+        {
+          "label": "Changelog",
+          "url": "https://github.com/annotated-types/annotated-types/releases"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "annotated_types-0.8.0.dist-info/licenses/LICENSE",
+          "sha256": "fe1049884b1a0d9342901e88e07f32925d24b3121d9972b6a6805fb9824b095d",
+          "byte_length": 1083,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "anyio",
+      "requirement": "anyio==4.15.1",
+      "marker": "",
+      "version": "4.15.1",
+      "status": "installed",
+      "license_expression": "MIT",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Documentation",
+          "url": "https://anyio.readthedocs.io/en/latest/"
+        },
+        {
+          "label": "Changelog",
+          "url": "https://anyio.readthedocs.io/en/stable/versionhistory.html"
+        },
+        {
+          "label": "Source code",
+          "url": "https://github.com/agronholm/anyio"
+        },
+        {
+          "label": "Issue tracker",
+          "url": "https://github.com/agronholm/anyio/issues"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "anyio-4.15.1.dist-info/licenses/LICENSE",
+          "sha256": "5361ac9dc58f2ef5fd2e9b09c68297c17f04950909bbc8023bdb82eacf22c2b0",
+          "byte_length": 1081,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "billiard",
+      "requirement": "billiard==4.3.0",
+      "marker": "",
+      "version": "4.3.0",
+      "status": "installed",
+      "license_expression": null,
+      "license": "BSD",
+      "license_classifiers": [
+        "License :: OSI Approved :: BSD License"
+      ],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/celery/billiard"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "billiard-4.3.0.dist-info/licenses/LICENSE.txt",
+          "sha256": "6632e59acabdbbbec262837d44724a065318949f002efd0602d642711ae3a457",
+          "byte_length": 1483,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "celery",
+      "requirement": "celery==5.6.3",
+      "marker": "",
+      "version": "5.6.3",
+      "status": "installed",
+      "license_expression": null,
+      "license": "BSD-3-Clause",
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Documentation",
+          "url": "https://docs.celeryq.dev/en/stable/"
+        },
+        {
+          "label": "Changelog",
+          "url": "https://docs.celeryq.dev/en/stable/changelog.html"
+        },
+        {
+          "label": "Code",
+          "url": "https://github.com/celery/celery"
+        },
+        {
+          "label": "Tracker",
+          "url": "https://github.com/celery/celery/issues"
+        },
+        {
+          "label": "Funding",
+          "url": "https://opencollective.com/celery"
+        },
+        {
+          "label": "Homepage",
+          "url": "https://docs.celeryq.dev/"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "celery-5.6.3.dist-info/licenses/LICENSE",
+          "sha256": "c358cdf77f28bbab50d4a754e123118339c15230349e82bf66489cece3ac093a",
+          "byte_length": 2717,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "certifi",
+      "requirement": "certifi==2026.7.22",
+      "marker": "",
+      "version": "2026.7.22",
+      "status": "installed",
+      "license_expression": null,
+      "license": "MPL-2.0",
+      "license_classifiers": [
+        "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)"
+      ],
+      "project_urls": [
+        {
+          "label": "Source",
+          "url": "https://github.com/certifi/python-certifi"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "certifi-2026.7.22.dist-info/licenses/LICENSE",
+          "sha256": "e93716da6b9c0d5a4a1df60fe695b370f0695603d21f6f83f053e42cfc10caf7",
+          "byte_length": 989,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "click",
+      "requirement": "click==8.5.0",
+      "marker": "",
+      "version": "8.5.0",
+      "status": "installed",
+      "license_expression": "BSD-3-Clause",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Changes",
+          "url": "https://click.palletsprojects.com/page/changes/"
+        },
+        {
+          "label": "Chat",
+          "url": "https://discord.gg/pallets"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://click.palletsprojects.com/"
+        },
+        {
+          "label": "Donate",
+          "url": "https://palletsprojects.com/donate"
+        },
+        {
+          "label": "Source",
+          "url": "https://github.com/pallets/click/"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "click-8.5.0.dist-info/licenses/LICENSE.txt",
+          "sha256": "9a8ad106a394e853bfe21f42f4e72d592819a22805d991b5f3275029292b658d",
+          "byte_length": 1475,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "click-didyoumean",
+      "requirement": "click-didyoumean==0.3.1",
+      "marker": "",
+      "version": "0.3.1",
+      "status": "installed",
+      "license_expression": null,
+      "license": "MIT",
+      "license_classifiers": [
+        "License :: OSI Approved :: MIT License"
+      ],
+      "project_urls": [
+        {
+          "label": "Repository",
+          "url": "https://github.com/click-contrib/click-didyoumean"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "click_didyoumean-0.3.1.dist-info/LICENSE",
+          "sha256": "efc74f255dd6fd4289363b1bfe71cd0ed70b2926c8258d6152204e6a89041c0a",
+          "byte_length": 1056,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "click-plugins",
+      "requirement": "click-plugins==1.1.1.2",
+      "marker": "",
+      "version": "1.1.1.2",
+      "status": "installed",
+      "license_expression": null,
+      "license": "New BSD",
+      "license_classifiers": [
+        "License :: OSI Approved :: BSD License"
+      ],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/click-contrib/click-plugins"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "click_plugins-1.1.1.2.dist-info/licenses/AUTHORS.txt",
+          "sha256": "154843f706715f9fbe77d292ee1501fb09c78324baee97675af00393c96b2de1",
+          "byte_length": 90,
+          "encoding": "utf-8"
+        },
+        {
+          "path": "click_plugins-1.1.1.2.dist-info/licenses/LICENSE.txt",
+          "sha256": "fa1986d06c7d3ba7763524604dbab39faf5b1a89c7812a8d5d932e7dd70036d2",
+          "byte_length": 1517,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "click-repl",
+      "requirement": "click-repl==0.4.0",
+      "marker": "",
+      "version": "0.4.0",
+      "status": "installed",
+      "license_expression": null,
+      "license": "MIT",
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/click-contrib/click-repl"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "click_repl-0.4.0.dist-info/licenses/LICENSE",
+          "sha256": "c39a97224173e617907a62d7568484bd83e05a5a655ea942407dc35a321eb431",
+          "byte_length": 1141,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "colorama",
+      "requirement": "colorama==0.4.6",
+      "marker": "",
+      "version": "0.4.6",
+      "status": "installed",
+      "license_expression": null,
+      "license": null,
+      "license_classifiers": [
+        "License :: OSI Approved :: BSD License"
+      ],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/tartley/colorama"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "colorama-0.4.6.dist-info/licenses/LICENSE.txt",
+          "sha256": "cac35c02686e5d04a5a7140bfb3b36e73aed496656e891102e428886d7930318",
+          "byte_length": 1491,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "fastapi",
+      "requirement": "fastapi==0.142.2",
+      "marker": "",
+      "version": "0.142.2",
+      "status": "installed",
+      "license_expression": "MIT",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/fastapi/fastapi"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://fastapi.tiangolo.com/"
+        },
+        {
+          "label": "Repository",
+          "url": "https://github.com/fastapi/fastapi"
+        },
+        {
+          "label": "Issues",
+          "url": "https://github.com/fastapi/fastapi/issues"
+        },
+        {
+          "label": "Changelog",
+          "url": "https://fastapi.tiangolo.com/release-notes/"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "fastapi-0.142.2.dist-info/licenses/LICENSE",
+          "sha256": "4ec89ffc81485b97fec584b2d4a961032eeffe834453894fd9c1274906cc744e",
+          "byte_length": 1086,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "greenlet",
+      "requirement": "greenlet==3.5.6",
+      "marker": "",
+      "version": "3.5.6",
+      "status": "installed",
+      "license_expression": "MIT AND PSF-2.0",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://greenlet.readthedocs.io"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://greenlet.readthedocs.io"
+        },
+        {
+          "label": "Repository",
+          "url": "https://github.com/python-greenlet/greenlet"
+        },
+        {
+          "label": "Issues",
+          "url": "https://github.com/python-greenlet/greenlet/issues"
+        },
+        {
+          "label": "Changelog",
+          "url": "https://greenlet.readthedocs.io/en/latest/changes.html"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "greenlet-3.5.6.dist-info/licenses/LICENSE",
+          "sha256": "ab977b654605670319509481ece49198f405a129372ac38c96f51cd96c2f452e",
+          "byte_length": 1464,
+          "encoding": "utf-8"
+        },
+        {
+          "path": "greenlet-3.5.6.dist-info/licenses/LICENSE.PSF",
+          "sha256": "69efa689cc7aec7736236d3039c1d665e4b0c734a5bfea5abf633023abb2fff4",
+          "byte_length": 2471,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "h11",
+      "requirement": "h11==0.16.0",
+      "marker": "",
+      "version": "0.16.0",
+      "status": "installed",
+      "license_expression": null,
+      "license": "MIT",
+      "license_classifiers": [
+        "License :: OSI Approved :: MIT License"
+      ],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/python-hyper/h11"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "h11-0.16.0.dist-info/licenses/LICENSE.txt",
+          "sha256": "37db5bb85926db28a427a25867f10b1232003aea1be69ccb851138adb8e6f361",
+          "byte_length": 1124,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "httpcore",
+      "requirement": "httpcore==1.0.9",
+      "marker": "",
+      "version": "1.0.9",
+      "status": "installed",
+      "license_expression": "BSD-3-Clause",
+      "license": null,
+      "license_classifiers": [
+        "License :: OSI Approved :: BSD License"
+      ],
+      "project_urls": [
+        {
+          "label": "Documentation",
+          "url": "https://www.encode.io/httpcore"
+        },
+        {
+          "label": "Homepage",
+          "url": "https://www.encode.io/httpcore/"
+        },
+        {
+          "label": "Source",
+          "url": "https://github.com/encode/httpcore"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "httpcore-1.0.9.dist-info/licenses/LICENSE.md",
+          "sha256": "fdcb59154c74cbaba16a11242f7740bea9f23d6feb5547917d8c5f94a80392a5",
+          "byte_length": 1518,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "httptools",
+      "requirement": "httptools==0.8.0",
+      "marker": "",
+      "version": "0.8.0",
+      "status": "installed",
+      "license_expression": "MIT",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/MagicStack/httptools"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "httptools-0.8.0.dist-info/licenses/LICENSE",
+          "sha256": "1c028b059d7a58e14ccda38cabced698c591fe614ffbe4f721430446e86c8d69",
+          "byte_length": 1114,
+          "encoding": "utf-8"
+        },
+        {
+          "path": "httptools-0.8.0.dist-info/licenses/vendor/http-parser/LICENSE-MIT",
+          "sha256": "5cd1b682c0ccbac0cb31b86a9a1104c3e2e7b1377a282b8169d2694b400db7c2",
+          "byte_length": 1096,
+          "encoding": "utf-8"
+        },
+        {
+          "path": "httptools-0.8.0.dist-info/licenses/vendor/llhttp/LICENSE",
+          "sha256": "279012e02a10acfd59a3f2d8f13a497332535d871c2b27c89988985b06a3a438",
+          "byte_length": 1091,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "httpx",
+      "requirement": "httpx==0.28.1",
+      "marker": "",
+      "version": "0.28.1",
+      "status": "installed",
+      "license_expression": null,
+      "license": "BSD-3-Clause",
+      "license_classifiers": [
+        "License :: OSI Approved :: BSD License"
+      ],
+      "project_urls": [
+        {
+          "label": "Changelog",
+          "url": "https://github.com/encode/httpx/blob/master/CHANGELOG.md"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://www.python-httpx.org"
+        },
+        {
+          "label": "Homepage",
+          "url": "https://github.com/encode/httpx"
+        },
+        {
+          "label": "Source",
+          "url": "https://github.com/encode/httpx"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "httpx-0.28.1.dist-info/licenses/LICENSE.md",
+          "sha256": "4ec59d544f12b5f539a3a716fd321ac58ccd8030b465221f2c880200cdf28d8d",
+          "byte_length": 1508,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "idna",
+      "requirement": "idna==3.20",
+      "marker": "",
+      "version": "3.20",
+      "status": "installed",
+      "license_expression": "BSD-3-Clause",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Changelog",
+          "url": "https://github.com/kjd/idna/blob/master/HISTORY.md"
+        },
+        {
+          "label": "Issue tracker",
+          "url": "https://github.com/kjd/idna/issues"
+        },
+        {
+          "label": "Source",
+          "url": "https://github.com/kjd/idna"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "idna-3.20.dist-info/licenses/LICENSE.md",
+          "sha256": "1a9a4f0e3d479a27240ddd59a9137a66ab4a0f9dfdc8ca6188cc0bfd85187f04",
+          "byte_length": 1541,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "kombu",
+      "requirement": "kombu==5.6.2",
+      "marker": "",
+      "version": "5.6.2",
+      "status": "installed",
+      "license_expression": null,
+      "license": "BSD-3-Clause",
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Source",
+          "url": "https://github.com/celery/kombu"
+        },
+        {
+          "label": "Homepage",
+          "url": "https://kombu.readthedocs.io"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "kombu-5.6.2.dist-info/licenses/LICENSE",
+          "sha256": "72216de09e6340d2c1aa67f833c3b6aeeee2e6922721366699811b632640fd3b",
+          "byte_length": 1664,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "Mako",
+      "requirement": "Mako==1.4.3",
+      "marker": "",
+      "version": "1.4.3",
+      "status": "installed",
+      "license_expression": "MIT",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://www.makotemplates.org/"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://docs.makotemplates.org"
+        },
+        {
+          "label": "Issue Tracker",
+          "url": "https://github.com/sqlalchemy/mako"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "mako-1.4.3.dist-info/licenses/LICENSE",
+          "sha256": "8c1d171bc5d341ad9cd33d5e2c39b96a82c7bd49b3ae89a470c37e5822232054",
+          "byte_length": 1098,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "MarkupSafe",
+      "requirement": "MarkupSafe==3.0.3",
+      "marker": "",
+      "version": "3.0.3",
+      "status": "installed",
+      "license_expression": "BSD-3-Clause",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Donate",
+          "url": "https://palletsprojects.com/donate"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://markupsafe.palletsprojects.com/"
+        },
+        {
+          "label": "Changes",
+          "url": "https://markupsafe.palletsprojects.com/page/changes/"
+        },
+        {
+          "label": "Source",
+          "url": "https://github.com/pallets/markupsafe/"
+        },
+        {
+          "label": "Chat",
+          "url": "https://discord.gg/pallets"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "markupsafe-3.0.3.dist-info/licenses/LICENSE.txt",
+          "sha256": "4631ec0db5fd90a547e336817264c6798214338146f8ac94b4a57f96ee8c9ec4",
+          "byte_length": 1503,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "opentelemetry-api",
+      "requirement": "opentelemetry-api==1.45.0",
+      "marker": "",
+      "version": "1.45.0",
+      "status": "installed",
+      "license_expression": "Apache-2.0",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/open-telemetry/opentelemetry-python/tree/main/opentelemetry-api"
+        },
+        {
+          "label": "Repository",
+          "url": "https://github.com/open-telemetry/opentelemetry-python"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "opentelemetry_api-1.45.0.dist-info/licenses/LICENSE",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "byte_length": 11357,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "packaging",
+      "requirement": "packaging==26.3",
+      "marker": "",
+      "version": "26.3",
+      "status": "installed",
+      "license_expression": "Apache-2.0 OR BSD-2-Clause",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Documentation",
+          "url": "https://packaging.pypa.io/"
+        },
+        {
+          "label": "Source",
+          "url": "https://github.com/pypa/packaging"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "packaging-26.3.dist-info/licenses/LICENSE",
+          "sha256": "cad1ef5bd340d73e074ba614d26f7deaca5c7940c3d8c34852e65c4909686c48",
+          "byte_length": 197,
+          "encoding": "utf-8"
+        },
+        {
+          "path": "packaging-26.3.dist-info/licenses/LICENSE.APACHE",
+          "sha256": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+          "byte_length": 10174,
+          "encoding": "utf-8"
+        },
+        {
+          "path": "packaging-26.3.dist-info/licenses/LICENSE.BSD",
+          "sha256": "b70e7e9b742f1cc6f948b34c16aa39ffece94196364bc88ff0d2180f0028fac5",
+          "byte_length": 1344,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "prompt_toolkit",
+      "requirement": "prompt_toolkit==3.0.53",
+      "marker": "",
+      "version": "3.0.53",
+      "status": "installed",
+      "license_expression": null,
+      "license": null,
+      "license_classifiers": [
+        "License :: OSI Approved :: BSD License"
+      ],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/prompt-toolkit/python-prompt-toolkit"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://python-prompt-toolkit.readthedocs.io/en/stable/"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "prompt_toolkit-3.0.53.dist-info/licenses/AUTHORS.rst",
+          "sha256": "d3dc62c6bc8436658495ab89aea37511e7fa9391d282657239c9cfb80dbd42e5",
+          "byte_length": 148,
+          "encoding": "utf-8"
+        },
+        {
+          "path": "prompt_toolkit-3.0.53.dist-info/licenses/LICENSE",
+          "sha256": "303574d9bdd85c757d6025017942bf17baeedf2778f62bd7f425d07d880f4c4a",
+          "byte_length": 1493,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "psycopg",
+      "requirement": "psycopg==3.3.6",
+      "marker": "",
+      "version": "3.3.6",
+      "status": "installed",
+      "license_expression": "LGPL-3.0-only",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://psycopg.org/"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://psycopg.org/psycopg3/docs/"
+        },
+        {
+          "label": "Changes",
+          "url": "https://psycopg.org/psycopg3/docs/news.html"
+        },
+        {
+          "label": "Code",
+          "url": "https://github.com/psycopg/psycopg"
+        },
+        {
+          "label": "Issue Tracker",
+          "url": "https://github.com/psycopg/psycopg/issues"
+        },
+        {
+          "label": "Funding",
+          "url": "https://github.com/sponsors/dvarrazzo"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "psycopg-3.3.6.dist-info/licenses/LICENSE.txt",
+          "sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+          "byte_length": 7652,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "psycopg-binary",
+      "requirement": "psycopg-binary==3.3.6",
+      "marker": "",
+      "version": "3.3.6",
+      "status": "installed",
+      "license_expression": "LGPL-3.0-only",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://psycopg.org/"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://psycopg.org/psycopg3/docs/"
+        },
+        {
+          "label": "Changes",
+          "url": "https://psycopg.org/psycopg3/docs/news.html"
+        },
+        {
+          "label": "Code",
+          "url": "https://github.com/psycopg/psycopg"
+        },
+        {
+          "label": "Issue Tracker",
+          "url": "https://github.com/psycopg/psycopg/issues"
+        },
+        {
+          "label": "Funding",
+          "url": "https://github.com/sponsors/dvarrazzo"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "psycopg_binary-3.3.6.dist-info/licenses/LICENSE.txt",
+          "sha256": "7d3a95e5e06978064ed3f8e2b7c8f845e7fd8a405294727cc708f94cb83b8059",
+          "byte_length": 7817,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "pydantic",
+      "requirement": "pydantic==2.13.5",
+      "marker": "",
+      "version": "2.13.5",
+      "status": "installed",
+      "license_expression": "MIT",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/pydantic/pydantic"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://docs.pydantic.dev"
+        },
+        {
+          "label": "Funding",
+          "url": "https://github.com/sponsors/samuelcolvin"
+        },
+        {
+          "label": "Source",
+          "url": "https://github.com/pydantic/pydantic"
+        },
+        {
+          "label": "Changelog",
+          "url": "https://docs.pydantic.dev/latest/changelog/"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "pydantic-2.13.5.dist-info/licenses/LICENSE",
+          "sha256": "a9e186f3ca16b5eef84318e7a701721351a00cb7b8ae3a4394b67b49e3529ef3",
+          "byte_length": 1129,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "pydantic_core",
+      "requirement": "pydantic_core==2.46.5",
+      "marker": "",
+      "version": "2.46.5",
+      "status": "installed",
+      "license_expression": "MIT",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Funding",
+          "url": "https://github.com/sponsors/samuelcolvin"
+        },
+        {
+          "label": "Homepage",
+          "url": "https://github.com/pydantic"
+        },
+        {
+          "label": "Source",
+          "url": "https://github.com/pydantic/pydantic/tree/main/pydantic-core"
+        },
+        {
+          "label": "Homepage",
+          "url": "https://github.com/pydantic/pydantic"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "pydantic_core-2.46.5.dist-info/licenses/LICENSE",
+          "sha256": "fbe7f615f18d135c07000e5a86325db27f42c7729699ef166ac1f7a3f4586bf4",
+          "byte_length": 1101,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "pydantic-settings",
+      "requirement": "pydantic-settings==2.15.0",
+      "marker": "",
+      "version": "2.15.0",
+      "status": "installed",
+      "license_expression": "MIT",
+      "license": null,
+      "license_classifiers": [
+        "License :: OSI Approved :: MIT License"
+      ],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/pydantic/pydantic-settings"
+        },
+        {
+          "label": "Funding",
+          "url": "https://github.com/sponsors/samuelcolvin"
+        },
+        {
+          "label": "Source",
+          "url": "https://github.com/pydantic/pydantic-settings"
+        },
+        {
+          "label": "Changelog",
+          "url": "https://github.com/pydantic/pydantic-settings/releases"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://docs.pydantic.dev/dev-v2/concepts/pydantic_settings/"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "pydantic_settings-2.15.0.dist-info/licenses/LICENSE",
+          "sha256": "eb355a753e020346d33d83bf9769135b89fc610568ac531a01c295bcee7fd998",
+          "byte_length": 1103,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "python-dateutil",
+      "requirement": "python-dateutil==2.9.0.post0",
+      "marker": "",
+      "version": "2.9.0.post0",
+      "status": "installed",
+      "license_expression": null,
+      "license": "Dual License",
+      "license_classifiers": [
+        "License :: OSI Approved :: BSD License",
+        "License :: OSI Approved :: Apache Software License"
+      ],
+      "project_urls": [
+        {
+          "label": "Documentation",
+          "url": "https://dateutil.readthedocs.io/en/stable/"
+        },
+        {
+          "label": "Source",
+          "url": "https://github.com/dateutil/dateutil"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "python_dateutil-2.9.0.post0.dist-info/LICENSE",
+          "sha256": "ba00f51a0d92823b5a1cde27d8b5b9d2321e67ed8da9bc163eff96d5e17e577e",
+          "byte_length": 2889,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "python-dotenv",
+      "requirement": "python-dotenv==1.2.4",
+      "marker": "",
+      "version": "1.2.4",
+      "status": "installed",
+      "license_expression": null,
+      "license": "BSD-3-Clause",
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Source",
+          "url": "https://github.com/theskumar/python-dotenv"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "python_dotenv-1.2.4.dist-info/licenses/LICENSE",
+          "sha256": "80619b7049f08c81683ad0e01f08f257a840652dd71ee83146d36658c7d2c2b9",
+          "byte_length": 1556,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "PyYAML",
+      "requirement": "PyYAML==6.0.3",
+      "marker": "",
+      "version": "6.0.3",
+      "status": "installed",
+      "license_expression": null,
+      "license": "MIT",
+      "license_classifiers": [
+        "License :: OSI Approved :: MIT License"
+      ],
+      "project_urls": [
+        {
+          "label": "Bug Tracker",
+          "url": "https://github.com/yaml/pyyaml/issues"
+        },
+        {
+          "label": "CI",
+          "url": "https://github.com/yaml/pyyaml/actions"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://pyyaml.org/wiki/PyYAMLDocumentation"
+        },
+        {
+          "label": "Mailing lists",
+          "url": "http://lists.sourceforge.net/lists/listinfo/yaml-core"
+        },
+        {
+          "label": "Source Code",
+          "url": "https://github.com/yaml/pyyaml"
+        },
+        {
+          "label": "Homepage",
+          "url": "https://pyyaml.org/"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "pyyaml-6.0.3.dist-info/licenses/LICENSE",
+          "sha256": "8d3928f9dc4490fd635707cb88eb26bd764102a7282954307d3e5167a577e8a4",
+          "byte_length": 1101,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "redis",
+      "requirement": "redis==6.4.0",
+      "marker": "",
+      "version": "6.4.0",
+      "status": "installed",
+      "license_expression": "MIT",
+      "license": null,
+      "license_classifiers": [
+        "License :: OSI Approved :: MIT License"
+      ],
+      "project_urls": [
+        {
+          "label": "Changes",
+          "url": "https://github.com/redis/redis-py/releases"
+        },
+        {
+          "label": "Code",
+          "url": "https://github.com/redis/redis-py"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://redis.readthedocs.io/en/latest/"
+        },
+        {
+          "label": "Homepage",
+          "url": "https://github.com/redis/redis-py"
+        },
+        {
+          "label": "Issue tracker",
+          "url": "https://github.com/redis/redis-py/issues"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "redis-6.4.0.dist-info/licenses/LICENSE",
+          "sha256": "a57b250a5bf03d7afe55b74063313f2adb7b00d546c0ab149a89398333fe3cc8",
+          "byte_length": 1074,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "six",
+      "requirement": "six==1.17.0",
+      "marker": "",
+      "version": "1.17.0",
+      "status": "installed",
+      "license_expression": null,
+      "license": "MIT",
+      "license_classifiers": [
+        "License :: OSI Approved :: MIT License"
+      ],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/benjaminp/six"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "six-1.17.0.dist-info/LICENSE",
+          "sha256": "4375ba20e2b9c6c4e7cad2940a628fd90e95cc3d50ee92aae755715d8ba1fbd0",
+          "byte_length": 1066,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "SQLAlchemy",
+      "requirement": "SQLAlchemy==2.0.54",
+      "marker": "",
+      "version": "2.0.54",
+      "status": "installed",
+      "license_expression": null,
+      "license": "MIT",
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Documentation",
+          "url": "https://docs.sqlalchemy.org"
+        },
+        {
+          "label": "Issue Tracker",
+          "url": "https://github.com/sqlalchemy/sqlalchemy/"
+        },
+        {
+          "label": "Homepage",
+          "url": "https://www.sqlalchemy.org"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "sqlalchemy-2.0.54.dist-info/licenses/AUTHORS",
+          "sha256": "11c9de6af24a1ce9db33019364c1c2441509d7dda13dc0949f1a4b83621b2195",
+          "byte_length": 522,
+          "encoding": "utf-8"
+        },
+        {
+          "path": "sqlalchemy-2.0.54.dist-info/licenses/LICENSE",
+          "sha256": "9bb754071e711cf75728b9051b170bfb8f9e3b879c08386c96a36989c42cd5f1",
+          "byte_length": 1119,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "starlette",
+      "requirement": "starlette==1.7.0",
+      "marker": "",
+      "version": "1.7.0",
+      "status": "installed",
+      "license_expression": "BSD-3-Clause",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/Kludex/starlette"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://starlette.dev/"
+        },
+        {
+          "label": "Changelog",
+          "url": "https://starlette.dev/release-notes/"
+        },
+        {
+          "label": "Funding",
+          "url": "https://github.com/sponsors/Kludex"
+        },
+        {
+          "label": "Source",
+          "url": "https://github.com/Kludex/starlette"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "starlette-1.7.0.dist-info/licenses/LICENSE.md",
+          "sha256": "dcb95677a02240243187e964f941847d19b17821cf99e5afae684fab328c19bf",
+          "byte_length": 1518,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "typing_extensions",
+      "requirement": "typing_extensions==4.16.0",
+      "marker": "",
+      "version": "4.16.0",
+      "status": "installed",
+      "license_expression": "PSF-2.0",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Bug Tracker",
+          "url": "https://github.com/python/typing_extensions/issues"
+        },
+        {
+          "label": "Changes",
+          "url": "https://github.com/python/typing_extensions/blob/main/CHANGELOG.md"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://typing-extensions.readthedocs.io/"
+        },
+        {
+          "label": "Home",
+          "url": "https://github.com/python/typing_extensions"
+        },
+        {
+          "label": "Q & A",
+          "url": "https://github.com/python/typing/discussions"
+        },
+        {
+          "label": "Repository",
+          "url": "https://github.com/python/typing_extensions"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "typing_extensions-4.16.0.dist-info/licenses/LICENSE",
+          "sha256": "3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf",
+          "byte_length": 13936,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "typing-inspection",
+      "requirement": "typing-inspection==0.4.4",
+      "marker": "",
+      "version": "0.4.4",
+      "status": "installed",
+      "license_expression": "MIT",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/pydantic/typing-inspection"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://pydantic.github.io/typing-inspection/dev/"
+        },
+        {
+          "label": "Source",
+          "url": "https://github.com/pydantic/typing-inspection"
+        },
+        {
+          "label": "Changelog",
+          "url": "https://github.com/pydantic/typing-inspection/blob/main/HISTORY.md"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "typing_inspection-0.4.4.dist-info/licenses/LICENSE",
+          "sha256": "804b59b25f2c31bd278f9202a19ae49a3945aa2664387e2d0a128c7cacc61ec3",
+          "byte_length": 1090,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "tzdata",
+      "requirement": "tzdata==2026.4",
+      "marker": "",
+      "version": "2026.4",
+      "status": "installed",
+      "license_expression": null,
+      "license": "Apache-2.0",
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Bug Reports",
+          "url": "https://github.com/python/tzdata/issues"
+        },
+        {
+          "label": "Source",
+          "url": "https://github.com/python/tzdata"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://tzdata.python.org"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "tzdata-2026.4.dist-info/licenses/LICENSE",
+          "sha256": "df58f69ea88683035d720b5375bcef0cf5aeaa98a1d098d572e0992c378deb46",
+          "byte_length": 625,
+          "encoding": "utf-8"
+        },
+        {
+          "path": "tzdata-2026.4.dist-info/licenses/licenses/LICENSE_APACHE",
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "byte_length": 11357,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "tzlocal",
+      "requirement": "tzlocal==5.4.4",
+      "marker": "",
+      "version": "5.4.4",
+      "status": "installed",
+      "license_expression": "MIT",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Source code",
+          "url": "https://github.com/regebro/tzlocal"
+        },
+        {
+          "label": "Changelog",
+          "url": "https://github.com/regebro/tzlocal/blob/master/CHANGES.txt"
+        },
+        {
+          "label": "Issue tracker",
+          "url": "https://github.com/regebro/tzlocal/issues"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "tzlocal-5.4.4.dist-info/licenses/LICENSE.txt",
+          "sha256": "d99ab209aeb16aad2c25c90ffd83c1a981e290ffff76a420a2ab03e03f041b8c",
+          "byte_length": 1060,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "uvicorn",
+      "requirement": "uvicorn==0.54.0",
+      "marker": "",
+      "version": "0.54.0",
+      "status": "installed",
+      "license_expression": "BSD-3-Clause",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Changelog",
+          "url": "https://uvicorn.dev/release-notes"
+        },
+        {
+          "label": "Funding",
+          "url": "https://github.com/sponsors/Kludex"
+        },
+        {
+          "label": "Homepage",
+          "url": "https://uvicorn.dev/"
+        },
+        {
+          "label": "Source",
+          "url": "https://github.com/Kludex/uvicorn"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "uvicorn-0.54.0.dist-info/licenses/LICENSE.md",
+          "sha256": "efe1acf3e62fb99c288b0ec73e5a773b7268ef4320fe757ea994214e4b63c371",
+          "byte_length": 1526,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "uvloop",
+      "requirement": "uvloop>=0.21,<1; sys_platform != \"win32\" and platform_python_implementation != \"PyPy\"",
+      "marker": "sys_platform != \"win32\" and platform_python_implementation != \"PyPy\"",
+      "version": null,
+      "status": "not_installed",
+      "license_expression": null,
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [],
+      "license_files": [],
+      "issues": [
+        "Package is not installed; license and version could not be audited in this environment"
+      ]
+    },
+    {
+      "name": "vine",
+      "requirement": "vine==5.1.0",
+      "marker": "",
+      "version": "5.1.0",
+      "status": "installed",
+      "license_expression": null,
+      "license": "BSD",
+      "license_classifiers": [
+        "License :: OSI Approved :: BSD License"
+      ],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/celery/vine"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "vine-5.1.0.dist-info/LICENSE",
+          "sha256": "177f62f5352b9321f802cead0c2247663d37895304f9c434698446be90c5aaf8",
+          "byte_length": 2461,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "watchfiles",
+      "requirement": "watchfiles==1.3.0",
+      "marker": "",
+      "version": "1.3.0",
+      "status": "installed",
+      "license_expression": null,
+      "license": "MIT",
+      "license_classifiers": [
+        "License :: OSI Approved :: MIT License"
+      ],
+      "project_urls": [
+        {
+          "label": "Changelog",
+          "url": "https://github.com/samuelcolvin/watchfiles/releases"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://watchfiles.helpmanual.io"
+        },
+        {
+          "label": "Funding",
+          "url": "https://github.com/sponsors/samuelcolvin"
+        },
+        {
+          "label": "Homepage",
+          "url": "https://github.com/samuelcolvin/watchfiles"
+        },
+        {
+          "label": "Source",
+          "url": "https://github.com/samuelcolvin/watchfiles"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "watchfiles-1.3.0.dist-info/licenses/LICENSE",
+          "sha256": "2d40a03346bded8daa4bd22d23825a6f2568a0820fbef76ac05bae534421e189",
+          "byte_length": 1112,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "wcwidth",
+      "requirement": "wcwidth==0.9.1",
+      "marker": "",
+      "version": "0.9.1",
+      "status": "installed",
+      "license_expression": null,
+      "license": null,
+      "license_classifiers": [
+        "License :: OSI Approved :: MIT License"
+      ],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/jquast/wcwidth"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "wcwidth-0.9.1.dist-info/licenses/LICENSE",
+          "sha256": "dff08668b8cfca00ec90011eb318e450c3719fcd40893bf375781a6beef7143a",
+          "byte_length": 1349,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    },
+    {
+      "name": "websockets",
+      "requirement": "websockets==17.1",
+      "marker": "",
+      "version": "17.1",
+      "status": "installed",
+      "license_expression": "BSD-3-Clause",
+      "license": null,
+      "license_classifiers": [],
+      "project_urls": [
+        {
+          "label": "Homepage",
+          "url": "https://github.com/python-websockets/websockets"
+        },
+        {
+          "label": "Changelog",
+          "url": "https://websockets.readthedocs.io/en/stable/project/changelog.html"
+        },
+        {
+          "label": "Documentation",
+          "url": "https://websockets.readthedocs.io/"
+        },
+        {
+          "label": "Funding",
+          "url": "https://tidelift.com/subscription/pkg/pypi-websockets?utm_source=pypi-websockets&utm_medium=referral&utm_campaign=readme"
+        },
+        {
+          "label": "Tracker",
+          "url": "https://github.com/python-websockets/websockets/issues"
+        }
+      ],
+      "license_files": [
+        {
+          "path": "websockets-17.1.dist-info/licenses/LICENSE",
+          "sha256": "0f44514998aca209d3482d10204a8adf2aa4296ff157a36a5c0922f2280632d3",
+          "byte_length": 1538,
+          "encoding": "utf-8"
+        }
+      ],
+      "issues": []
+    }
+  ]
+}

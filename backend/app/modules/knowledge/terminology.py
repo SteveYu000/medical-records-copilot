@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Small read-only term lookup over the existing local guideline chunks.
 
 The HTTP hybrid retriever stays the preferred provider. This exact-phrase

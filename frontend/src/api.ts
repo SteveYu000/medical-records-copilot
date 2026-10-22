@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public details: Record<string, unknown> = {}) {
     super(message)

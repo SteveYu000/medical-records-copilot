@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 # Shared process discovery for this project's Windows development services.
 function Select-DevProcessTree {
     param([object[]]$Processes, [int[]]$RootIds)

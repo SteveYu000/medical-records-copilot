@@ -1,4 +1,6 @@
-"""二级爬虫检索（移植 HyKGE utils/search_web）：抓取解析、缓存、相似度过滤。
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+"""固定医学百科来源检索：抓取解析、缓存、相似度过滤。
 
 实时检索自己的关键词（会真实访问 A+医学百科）：
 
@@ -10,7 +12,9 @@
 import json
 import os
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote
 
@@ -239,6 +243,95 @@ def test_dictionary_fetches_only_missing_entries(tmp_path):
     assert calls == ["新增"]
     assert result == {"已有": "旧摘要", "新增": "新增摘要"}
     assert json.loads(cache_file.read_text(encoding="utf-8"))["新增"] == "新增摘要"
+
+
+def test_first_paragraph_ignores_script_and_style_contents():
+    parser = web_search._FirstParagraph()
+    parser.feed("<title>术语</title><p><style>.hidden{}</style>术语<b>介绍</b>"
+                "<script>untrusted()</script>&amp;说明</p><p>不读取第二段</p>")
+    assert parser.text == "术语介绍&说明"
+
+
+def test_dictionary_coalesces_concurrent_requests_for_same_term(tmp_path):
+    entered = threading.Event()
+    release = threading.Event()
+    start = threading.Barrier(6)
+    calls = []
+
+    class Searcher:
+        def search_entity_descriptions(self, names):
+            calls.append(tuple(names))
+            entered.set()
+            assert release.wait(timeout=5)
+            return {name: name + "摘要" for name in names}
+
+    dictionary = web_search.EncyclopediaDictionary(cache_file=tmp_path / "cache.json", searcher=Searcher())
+
+    def lookup():
+        start.wait(timeout=5)
+        return dictionary.lookup_word("术语")
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        futures = [pool.submit(lookup) for _ in range(6)]
+        try:
+            assert entered.wait(timeout=5)
+        finally:
+            release.set()
+        assert [future.result(timeout=5) for future in futures] == ["术语摘要"] * 6
+    assert calls == [("术语",)]
+    assert json.loads((tmp_path / "cache.json").read_text(encoding="utf-8")) == {"术语": "术语摘要"}
+
+
+def test_cache_write_failure_preserves_previous_snapshot_and_memory(tmp_path, monkeypatch):
+    cache_file = tmp_path / "cache.json"
+    cache_file.write_text(json.dumps({"已有": "旧摘要"}), encoding="utf-8")
+
+    class Searcher:
+        def search_entity_descriptions(self, names):
+            return {name: name + "摘要" for name in names}
+
+    dictionary = web_search.EncyclopediaDictionary(cache_file=cache_file, searcher=Searcher())
+
+    def deny_replace(source, target):
+        raise PermissionError("Read-only cache destination")
+
+    monkeypatch.setattr(web_search.os, "replace", deny_replace)
+    assert dictionary.lookup_word("新增") == "新增摘要"
+    assert dictionary.lookup_word("已有") == "旧摘要"
+    assert json.loads(cache_file.read_text(encoding="utf-8")) == {"已有": "旧摘要"}
+    assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_dictionary_rejects_invalid_cache_shape_and_recovers(tmp_path):
+    cache_file = tmp_path / "cache.json"
+    cache_file.write_text('["invalid old cache"]', encoding="utf-8")
+
+    class Searcher:
+        def search_entity_descriptions(self, names):
+            return {name: name + "摘要" for name in names}
+
+    dictionary = web_search.EncyclopediaDictionary(cache_file=cache_file, searcher=Searcher())
+    assert dictionary.lookup_word("术语") == "术语摘要"
+    assert json.loads(cache_file.read_text(encoding="utf-8")) == {"术语": "术语摘要"}
+
+
+def test_dictionary_provider_failure_is_a_short_lived_miss(tmp_path, monkeypatch):
+    clock = [0.0]
+    calls = []
+    monkeypatch.setattr(web_search.time, "monotonic", lambda: clock[0])
+
+    class Searcher:
+        def search_entity_descriptions(self, names):
+            calls.extend(names)
+            raise RuntimeError("Unavailable provider")
+
+    dictionary = web_search.EncyclopediaDictionary(cache_file=tmp_path / "cache.json", searcher=Searcher())
+    assert dictionary.lookup_word("术语") is None
+    assert dictionary.lookup_word("术语") is None
+    assert calls == ["术语"]
+    clock[0] += 61
+    assert dictionary.lookup_word("术语") is None
+    assert calls == ["术语", "术语"]
 
 
 def test_web_guidelines_limits_entities_and_results(monkeypatch):

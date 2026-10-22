@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """提示词 few-shot：P1/P2/P3 各 3 个示例，并注入到 user 消息。"""
 
 from app.modules.reasonableness import prompts

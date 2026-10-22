@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import { computed, ref } from 'vue'
 import { READER_FONT_SIZES, READER_FONT_STORAGE_KEY } from '../app/constants'
 

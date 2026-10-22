@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """S7 神外关键查体前后对照：抽取、状态、趋势与核对问题。"""
 
 from app.modules.reasonableness import exam_comparison as ec

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import { expect, test } from '@playwright/test'
 
 test('generated draft cleans dictation and shows the preserved original through editing and review', async ({ page }, info) => {

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """pdf检索 · HTTP 接口（FastAPI）。
 
 提供混合检索、Markdown 增量入库、领域微调任务与发布/回滚接口，供 backend 或前端调用。

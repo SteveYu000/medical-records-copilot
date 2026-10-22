@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
+# Preserve upstream legal text, including its original whitespace.
+LICENSE -text -whitespace
+backend/LICENSE -text -whitespace
+# Upstream license headings contain runs of '='; preserve them as legal text.
+**/THIRD_PARTY_NOTICES.txt -text -whitespace conflict-marker-size=256
+frontend/public/libopus-COPYING.txt -text -whitespace
+frontend/scripts/opus-notices.txt -text -whitespace
+frontend/scripts/third-party/*.txt -text -whitespace
+LICENSES/** -text -whitespace

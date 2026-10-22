@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """方案C 建库：读取 pdf分块 的 jsonl → Chroma 稠密索引 + BM25 语料 + Kùzu 图谱。
 
 用法：

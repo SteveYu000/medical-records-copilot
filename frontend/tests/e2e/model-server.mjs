@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Responses protocol fixture for UI lifecycle tests only. Never measures model quality.
 import { createServer } from 'node:http'
 

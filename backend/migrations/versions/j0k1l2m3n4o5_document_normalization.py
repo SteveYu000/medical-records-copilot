@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Keep document wording edits and their terminology evidence.
 
 Revision ID: j0k1l2m3n4o5

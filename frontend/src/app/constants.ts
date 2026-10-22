@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 export const DOCUMENT_TYPES = ['admission', 'rounds', 'discharge', 'transfer'] as const
 export type DocumentType = (typeof DOCUMENT_TYPES)[number]
 

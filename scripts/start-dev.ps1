@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 param([switch]$InstallDependencies, [switch]$Restart, [switch]$Debug)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'dev-processes.ps1')
@@ -43,6 +46,10 @@ if ($InstallDependencies -or -not (Test-Path -LiteralPath (Join-Path $frontendRo
     } finally { Pop-Location }
 }
 $nodeExe = (Get-Command node -ErrorAction Stop).Source
+& $nodeExe (Join-Path $projectRoot 'frontend/scripts/generate-third-party-notices.mjs')
+if ($LASTEXITCODE -ne 0) { throw '第三方许可证声明生成失败' }
+& $nodeExe (Join-Path $projectRoot 'scripts/package-source.mjs')
+if ($LASTEXITCODE -ne 0) { throw '对应源码归档生成失败' }
 $viteScript = Join-Path $frontendRoot 'node_modules\vite\bin\vite.js'
 # 指南检索服务（backend/app/modules/pdf检索）需要 chromadb/kuzu/transformers 等依赖；
 # 依次尝试 RAG_PYTHON 环境变量、已知依赖环境、后端解释器。

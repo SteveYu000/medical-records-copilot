@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """方案 C/D：领域微调闭环（构造样本 → 微调嵌入 → 评估 → 发布/回滚）。
 
 流程：

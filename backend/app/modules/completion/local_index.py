@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Local accepted-continuation memory backed by a bounded trie.
 
 The trie only recalls phrases this doctor previously accepted for the same

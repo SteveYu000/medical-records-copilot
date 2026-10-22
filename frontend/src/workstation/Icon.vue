@@ -1,3 +1,10 @@
+<!--
+SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+SPDX-License-Identifier: AGPL-3.0-only AND MIT
+Feather-derived icon paths: Copyright (c) 2013-2023 Cole Bemis, MIT.
+See frontend/scripts/third-party/Feather.txt for the original terms.
+-->
+
 <script setup lang="ts">
 defineProps<{ name: string }>()
 const paths: Record<string, string> = {

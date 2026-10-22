@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """方案C 增量上传：Markdown → 父子分块 → Chroma upsert + BM25 语料追加 + Kùzu MERGE。
 
 既可作为 CLI 运行，也可被 api.py 复用（ingest_file）。

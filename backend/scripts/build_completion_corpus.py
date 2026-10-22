@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Build the local completion phrase corpus from RAG chunk tokens.
 
 The RAG index already contains child-chunk tokens aligned with the guideline

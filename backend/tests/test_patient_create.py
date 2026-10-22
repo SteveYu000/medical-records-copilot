@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 def test_create_local_patient_and_access(client):
     response = client.post("/api/encounters", json={
         "name": "新建测试患者", "sex": "男", "birth_date": "1980-02-03",

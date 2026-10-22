@@ -1,10 +1,14 @@
 {
   "name": "medical-records-copilot-test-ui",
   "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "author": "SteveYu000, happiness-hash and contributors",
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "node scripts/generate-third-party-notices.mjs && node ../scripts/package-source.mjs",
     "dev": "vite --host 127.0.0.1",
+    "prebuild": "node scripts/generate-third-party-notices.mjs && node ../scripts/package-source.mjs",
     "build": "vue-tsc -b && vite build",
     "test": "vitest run",
     "test:e2e": "playwright test",

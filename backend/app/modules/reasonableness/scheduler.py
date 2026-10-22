@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """周期性调度：对到期的未确认病历运行合理性审查。
 
 由本地 worker（app.cli worker）按 `REVIEW_INTERVAL_SECONDS` 触发；

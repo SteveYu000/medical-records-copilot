@@ -1,0 +1,41 @@
+Copyright (C) 2026 SteveYu000, happiness-hash and all contributors.
+
+Project: medical-records-copilot / NeuroNote Evidence
+Project license: GNU Affero General Public License, version 3 only
+SPDX-License-Identifier: AGPL-3.0-only
+
+Except for the exclusions below, original project source code, tests,
+configuration and project-owned resources are licensed under AGPL-3.0-only.
+See LICENSE for the complete terms. This program is provided WITHOUT ANY
+WARRANTY, including MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+All contributors retain copyright in their respective contributions. This
+notice does not transfer ownership or claim authorship of third-party works.
+
+EXCLUSIONS
+
+1. Third-party dependencies, bundled code, libraries, model weights and
+   associated legal files retain their upstream copyrights and licenses.
+   See THIRD_PARTY_NOTICES.txt, backend/THIRD_PARTY_NOTICES.txt and
+   frontend/public/THIRD_PARTY_NOTICES.txt.
+2. Adapted Feather icon geometry in frontend/src/workstation/Icon.vue is
+   covered by the upstream Cole Bemis MIT notice. The project's component
+   integration code is covered by the project license.
+3. backend/evaluation/public_cases.json adapts published case reports under
+   the CC BY licenses recorded for each case. Attribution, source links,
+   license links and change descriptions must be retained.
+4. backend/app/modules/pdf分块/父子分块算法（最终)/output/data.jsonl
+   contains explicit third-party publisher copyright notices. It is local
+   input only, excluded from Git distribution, Docker contexts and source
+   archives. No license to redistribute that material is granted here.
+5. Legal notices and full upstream license texts are reproduced under their
+   respective terms, without relicensing their contents as project code.
+
+The project maintainers confirmed the other knowledge JSONL files and the
+brand / brand-mobile images as original project resources on 2026-10-22.
+Resource-specific scope and case-report licenses are in LICENSES/resources.json.
+
+For a modified version offered over a network, provide its users with the
+Corresponding Source as required by section 13 of AGPLv3. The application's
+source download must be regenerated and deployed with the actual modified
+version. Do not package credentials, patient databases or private inputs.

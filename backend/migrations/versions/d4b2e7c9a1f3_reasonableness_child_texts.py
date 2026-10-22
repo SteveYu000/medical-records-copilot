@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Add matched_child_texts to reasonableness_guidelines (child chunk highlight).
 
 Revision ID: d4b2e7c9a1f3

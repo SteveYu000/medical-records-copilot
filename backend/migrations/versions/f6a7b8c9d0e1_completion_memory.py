@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Add local completion memory for accepted continuations.
 
 Revision ID: f6a7b8c9d0e1

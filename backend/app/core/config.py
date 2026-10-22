@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 from functools import lru_cache
 from pathlib import Path
 
@@ -80,12 +83,12 @@ class Settings(BaseSettings):
     review_agentic_rerank_enabled: bool = False  # 大范围召回后，用小范围语义选择重排指南依据
     review_rerank_candidates: int = 15  # 送入语义选择的候选父块上限
     review_rerank_timeout_seconds: int = 20
-    # 二级检索（网络爬虫，移植 HyKGE search_web）：本地指南 RAG 无依据时，抓 A+医学百科实体摘要
+    # 二级检索：本地指南 RAG 无依据时，抓取固定医学百科实体摘要。
     reasonableness_web_enable: bool = False
     # Supplement local guidelines with web evidence for the primary diagnosis
     # even when the local corpus returns generic neighbors.
     reasonableness_web_supplement: bool = False
-    reasonableness_web_sim_threshold: float = 0.2  # 查询—摘要 相似度阈值（HyKGE WEB_Filter_SIM_THRESHOLD）
+    reasonableness_web_sim_threshold: float = 0.2  # 查询与摘要的相似度阈值
     reasonableness_web_timeout_seconds: float = 8.0
     reasonableness_web_proxy: str = ""  # 可选，如 http://user:pass@host:port
     reasonableness_web_cache_file: str = ""  # 默认 data/web_description_cache.json

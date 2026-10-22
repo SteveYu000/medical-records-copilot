@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """影像多模态推理客户端。
 
 与文本模型共用同一 OpenAI 兼容端点（`RADAR_BASE_URL`，缺省取 `TEXT_MODEL_BASE_URL`），

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Qwen3-ASR-Flash over the documented DashScope OpenAI-compatible audio API."""
 
 import base64

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { api, json, type User, type Encounter, type Round, type Recording, type Job,

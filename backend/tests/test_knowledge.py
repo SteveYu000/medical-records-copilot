@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """F-05 指南检索：knowledge 模块的代理、映射与不可用降级。"""
 
 from app.modules.knowledge import service

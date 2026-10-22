@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 export function formatDate(timestamp: number) {
   return new Date(timestamp * 1000).toLocaleString('zh-CN')
 }

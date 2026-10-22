@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Character-bigram inverted index for exact phrase recall.
 
 Search is "dynamic queries × static chunks": for each query we intersect the

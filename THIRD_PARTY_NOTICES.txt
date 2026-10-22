@@ -1,0 +1,82 @@
+medical-records-copilot -- third-party copyright and license scope
+Copyright (C) 2026 SteveYu000, happiness-hash and all contributors.
+
+The project's AGPL-3.0-only license does not replace upstream licenses.
+Collected npm legal texts and package metadata are distributed in
+frontend/public/THIRD_PARTY_NOTICES.txt and third-party-licenses.json.
+Python legal texts and package metadata are distributed in
+backend/THIRD_PARTY_NOTICES.txt and third-party-licenses.json.
+Those inventories describe their recorded environment; optional and
+platform-specific packages can be declared but not installed. Regenerate
+inside every actual release environment, including optional ASR/RAG images.
+
+PRIMARY DEPENDENCIES
+
+Vue, Tiptap, libopus-wasm: MIT.
+libopus: BSD-style license with separate patent notices; preserve
+frontend/public/libopus-COPYING.txt and the bundled notices.
+Feather adapted icon paths: MIT, Copyright 2013-2023 Cole Bemis.
+Emscripten and musl portions of the Wasm toolchain retain upstream notices.
+FastAPI, SQLAlchemy, Alembic, pydantic-settings, AnyIO: MIT.
+Uvicorn, HTTPX, Celery: BSD-3-Clause.
+psycopg and psycopg-binary: LGPL-3.0-only; retain their licenses and provide
+the corresponding source / replacement rights required by LGPL when conveyed.
+certifi: MPL-2.0; preserve its notice and source availability obligations.
+Standard GPLv3, LGPLv3 and MPLv2 texts are also retained in LICENSES/.
+greenlet: MIT and PSF; retain both legal texts.
+packaging, python-dateutil and other multi-license packages retain all
+upstream notices collected in the generated inventories.
+
+OPTIONAL PACKAGES AND WEIGHTS (not vendored by this repository)
+
+Package/source                                  Upstream license
+qwen-asr / QwenLM/Qwen3-ASR                       Apache-2.0
+numpy / numpy/numpy                              BSD-3-Clause
+torch / pytorch/pytorch                          BSD-3-Clause and bundled notices
+jieba / fxsjy/jieba                              MIT
+rank-bm25 / dorianbrown/rank_bm25                 Apache-2.0
+chromadb / chroma-core/chroma                    Apache-2.0
+kuzu / kuzudb/kuzu                              MIT
+transformers / huggingface/transformers          Apache-2.0
+huggingface-hub / huggingface/huggingface_hub      Apache-2.0
+BAAI/bge-m3 weights                             MIT
+BAAI/bge-reranker-v2-m3 weights                  Apache-2.0
+Qwen/Qwen3-ASR-1.7B weights                      Apache-2.0
+Qwen/Qwen3-ForcedAligner-0.6B weights             Apache-2.0
+
+Model cards and legal sources:
+https://github.com/QwenLM/Qwen3-ASR
+https://huggingface.co/BAAI/bge-m3
+https://huggingface.co/BAAI/bge-reranker-v2-m3
+https://huggingface.co/Qwen/Qwen3-ASR-1.7B
+https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B
+Use the license from the actual downloaded model revision. No third-party
+weights are relicensed by this project. Remote APIs, including DashScope,
+are subject to their providers' service and data terms.
+
+CONTAINERS AND NATIVE COMPONENTS
+
+Redis is constrained to the 7.2 line in compose.yml: BSD-3-Clause.
+Redis 7.4 uses different terms and must not silently replace that release.
+PostgreSQL uses the PostgreSQL License; nginx uses BSD-style terms.
+Python, Node.js, Debian/Alpine packages and all native/transitive libraries
+retain their own licenses. Keep their installed copyright files and sources.
+
+FFmpeg is executed as a separate program. Its effective LGPL/GPL license
+depends on the actual build; inspect ffmpeg -L / -buildconf and the system
+package copyrights. The application does not grant rights to FFmpeg itself.
+Container build metadata preserves package versions and installed copyright
+files. When conveying an image, supply the matching corresponding sources
+and build information required by its components; a package list alone is
+not a substitute for those sources.
+
+https://redis.io/legal/licenses/
+https://ffmpeg.org/legal.html
+https://www.postgresql.org/about/licence/
+
+RESOURCE EXCEPTIONS
+
+Published case-report adaptations keep their per-case CC BY 3.0/4.0 terms,
+attribution and change descriptions in backend/evaluation/public_cases.json.
+The publisher-marked local data.jsonl is excluded from distribution.
+See LICENSES/resources.json for exact resource paths and scope.

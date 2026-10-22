@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Read/API load profile. Audio burst users require a dedicated account pool."""
 import csv
 import hashlib

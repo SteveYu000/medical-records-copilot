@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Archived term-list schema for existing databases and migration metadata.
 
 Completion uses the text model and corpus; the retired term-list API is removed.

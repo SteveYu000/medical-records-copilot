@@ -1,6 +1,11 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 name: medical-records-copilot
 x-backend: &backend
-  build: ./backend
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
   environment: &backend-env
     APP_ENV: ${APP_ENV:-development}
     DATABASE_URL: postgresql+psycopg://medical:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/medical
@@ -56,7 +61,7 @@ services:
       retries: 20
     restart: unless-stopped
   redis:
-    image: redis:7-alpine
+    image: redis:7.2-alpine
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
     volumes: ["redis:/data"]
     healthcheck:
@@ -99,8 +104,8 @@ services:
   # 指南检索（RAG）：bge-m3 + BM25 + RRF + Kùzu，父子块。首次需在容器内构建索引。
   rag:
     build:
-      context: ./backend/app/modules
-      dockerfile: pdf检索/Dockerfile
+      context: .
+      dockerfile: backend/app/modules/pdf检索/Dockerfile
     environment:
       HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
     ports: ["127.0.0.1:8077:8077"]
@@ -109,7 +114,9 @@ services:
       - rag_hf:/data/hf
     restart: unless-stopped
   frontend:
-    build: ./frontend
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
     ports: ["127.0.0.1:8080:80"]
     depends_on:
       api: { condition: service_healthy }

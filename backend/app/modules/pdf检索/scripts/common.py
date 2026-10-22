@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """pdf检索 · 方案C 公共工具：配置、bge-m3 编码、分词、路径。
 
 数据流：读取 `pdf分块` 的分块 jsonl → 建 Chroma 稠密索引 + BM25 稀疏索引 + 字符 bigram 倒排 + Kùzu 图谱。

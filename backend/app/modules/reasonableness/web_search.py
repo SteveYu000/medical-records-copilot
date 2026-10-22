@@ -1,189 +1,226 @@
-"""S3 二级检索 · 网络爬虫（移植自 HyKGE `utils/search_web`，即“北大项目”的二级爬虫检索）。
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Fixed-source medical entity abstracts with bounded negative caching.
 
-本地指南 RAG 无命中时，抓取 **A+医学百科**（`http://www.a-hospital.com/w/{实体}`）的实体
-（病名）**首段摘要**作为二级证据，再按“查询—摘要”相似度阈值过滤后使用。
-
-与上游差异：
-- 不依赖 `requests`/`bs4`/`fake_useragent`/`kdlapi` 付费代理：使用 `httpx` + 标准库 `html.parser`，
-  User-Agent 轮换用内置列表，代理可选（`REASONABLENESS_WEB_PROXY`）。
-- 带磁盘缓存（JSON）与并发抓取，失败静默降级（返回 None），不影响主流程。
+HTML is treated as source material. Callers remain responsible for validating
+the retrieved evidence before including it in a clinical document.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import os
+import tempfile
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
 from app.core.config import get_settings
 
-log = logging.getLogger(__name__)
-
 BASE_URL = "http://www.a-hospital.com/w/"
 NOT_FOUND_TITLE = "页面没找到"
 DISAMBIGUATION_TEXT = "消歧义"
-_USER_AGENTS = [
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Safari/537.36",
-    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15",
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:124.0) Gecko/20100101 Firefox/124.0",
-]
+NEGATIVE_CACHE_SECONDS = 60.0
+logger = logging.getLogger(__name__)
+
+
+def _entity_names(values: list[str]) -> list[str]:
+    return list(dict.fromkeys(value.strip() for value in values if isinstance(value, str) and value.strip()))
 
 
 class _FirstParagraph(HTMLParser):
-    """提取 HTML 的 `<title>` 与第一个非空 `<p>` 文本（即百科摘要）。"""
+    """Collect the title and first visible, nonempty paragraph of a page."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.title = ""
-        self._buf: list[str] = []
-        self._in_title = False
-        self._in_p = False
-        self._done = False
-
-    def handle_starttag(self, tag: str, attrs) -> None:
-        if tag == "title":
-            self._in_title = True
-        elif tag == "p" and not self._done:
-            self._in_p = True
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag == "title":
-            self._in_title = False
-        elif tag == "p" and self._in_p:
-            self._in_p = False
-            if "".join(self._buf).strip():
-                self._done = True
-
-    def handle_data(self, data: str) -> None:
-        if self._in_title:
-            self.title += data
-        elif self._in_p and not self._done:
-            self._buf.append(data)
+        self._summary = ""
+        self._paragraph: list[str] | None = None
+        self._title_depth = 0
+        self._hidden: list[str] = []
 
     @property
     def text(self) -> str:
-        return "".join(self._buf).strip()
+        return self._summary or "".join(self._paragraph or []).strip()
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"script", "style", "noscript"}:
+            self._hidden.append(tag)
+        if self._hidden:
+            return
+        if tag == "title":
+            self._title_depth += 1
+        if tag == "p" and not self._summary:
+            self._finish_paragraph()
+            if not self._summary:
+                self._paragraph = []
+        elif tag == "br" and self._paragraph is not None:
+            self._paragraph.append("\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._hidden:
+            if tag == self._hidden[-1]:
+                self._hidden.pop()
+            return
+        if tag == "title":
+            self._title_depth = max(0, self._title_depth - 1)
+        elif tag == "p":
+            self._finish_paragraph()
+
+    def handle_data(self, data: str) -> None:
+        if self._hidden:
+            return
+        if self._title_depth:
+            self.title += data
+        elif self._paragraph is not None and not self._summary:
+            self._paragraph.append(data)
+
+    def _finish_paragraph(self) -> None:
+        if self._paragraph is not None:
+            self._summary = "".join(self._paragraph).strip()
+            self._paragraph = None
 
 
 class WebSearcher:
-    """抓取 A+医学百科实体摘要；`fetch` 可注入以便测试。"""
+    """Fetch entity pages from one fixed encyclopedia; failures yield no result."""
 
     def __init__(self, *, timeout: float | None = None, proxy: str | None = None) -> None:
         settings = get_settings()
-        self.timeout = timeout if timeout is not None else settings.reasonableness_web_timeout_seconds
-        self.proxy = proxy if proxy is not None else (settings.reasonableness_web_proxy or None)
-        self._ua_index = 0
-        self._lock = threading.Lock()
-
-    def _next_ua(self) -> str:
-        with self._lock:
-            ua = _USER_AGENTS[self._ua_index % len(_USER_AGENTS)]
-            self._ua_index += 1
-        return ua
+        self.timeout = settings.reasonableness_web_timeout_seconds if timeout is None else timeout
+        self.proxy = (settings.reasonableness_web_proxy or None) if proxy is None else proxy
 
     def fetch(self, url: str) -> httpx.Response:
-        headers = {
-            "User-Agent": self._next_ua(),
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "zh-CN,zh;q=0.8",
-            "Connection": "close",
-        }
-        if self.proxy:
-            try:
-                return httpx.get(url, headers=headers, timeout=self.timeout, proxy=self.proxy, follow_redirects=True)
-            except TypeError:  # 旧版 httpx 使用 proxies=
-                return httpx.get(url, headers=headers, timeout=self.timeout, proxies=self.proxy, follow_redirects=True)
-        return httpx.get(url, headers=headers, timeout=self.timeout, follow_redirects=True)
+        address = urlsplit(url)
+        if address.scheme not in {"http", "https"} or address.netloc != "www.a-hospital.com" or not address.path.startswith("/w/"):
+            raise ValueError("Only A+ medical encyclopedia entity URLs are supported")
+        return httpx.get(
+            url, timeout=self.timeout, proxy=self.proxy or None, follow_redirects=True,
+            headers={"User-Agent": "MedicalRecordsCopilot/0.1 (+entity-reference-lookup)",
+                     "Accept": "text/html,application/xhtml+xml", "Accept-Language": "zh-CN,zh;q=0.8"},
+        )
 
     def search_entity_description(self, query: str) -> str | None:
-        name = (query or "").strip()
-        if not name:
+        names = _entity_names([query])
+        if not names:
             return None
         try:
-            response = self.fetch(BASE_URL + quote(name))
+            response = self.fetch(BASE_URL + quote(names[0], safe=""))
             if response.status_code != 200:
                 return None
-            parser = _FirstParagraph()
-            parser.feed(response.text)
-            text = parser.text
-            if not text or NOT_FOUND_TITLE in (parser.title or "") or DISAMBIGUATION_TEXT in text:
+            page = _FirstParagraph()
+            page.feed(response.text)
+            page.close()
+            if NOT_FOUND_TITLE in page.title or DISAMBIGUATION_TEXT in page.title or DISAMBIGUATION_TEXT in page.text:
                 return None
-            return text
-        except Exception as exc:  # noqa: BLE001 - 网络失败静默降级
-            log.warning("网络二级检索失败（%s）：%s", name, exc)
+            return page.text or None
+        except Exception as exc:  # noqa: BLE001 - Retrieval is optional evidence; callers can continue without it.
+            logger.warning("Medical entity lookup unavailable: %s", type(exc).__name__)
             return None
 
     def search_entity_descriptions(self, entity_names: list[str]) -> dict[str, str]:
-        names = list(dict.fromkeys(n for n in entity_names if n and n.strip()))
+        names = _entity_names(entity_names)
         if not names:
             return {}
-        with ThreadPoolExecutor(max_workers=min(8, len(names))) as pool:
-            results = list(pool.map(self.search_entity_description, names))
-        return {name: text for name, text in zip(names, results, strict=True) if text}
+        with ThreadPoolExecutor(max_workers=min(8, len(names)), thread_name_prefix="entity-lookup") as executor:
+            descriptions = executor.map(self.search_entity_description, names)
+            return {name: text for name, text in zip(names, descriptions, strict=True) if text}
 
 
 class EncyclopediaDictionary:
-    """带 JSON 磁盘缓存的实体摘要字典（命中缓存则不再抓取）。"""
+    """Thread-safe positive cache, short-lived misses, and atomic JSON snapshots.
+
+    Only successful abstracts are persisted. Historical null entries are ignored
+    on load, so an old network outage never prevents a later successful lookup.
+    Concurrent requests for the same term share one in-flight fetch.
+    """
 
     def __init__(self, *, cache_file: str | Path | None = None, searcher: WebSearcher | None = None) -> None:
-        path = cache_file or get_settings().reasonableness_web_cache_file or "data/web_description_cache.json"
-        self.cache_file = Path(path)
-        self.searcher = searcher or WebSearcher()
-        self._lock = threading.RLock()
+        configured_path = cache_file or get_settings().reasonableness_web_cache_file
+        self.cache_file = Path(configured_path or "data/web_description_cache.json")
+        self.searcher = searcher if searcher is not None else WebSearcher()
+        self._condition = threading.Condition(threading.RLock())
+        self._pending: set[str] = set()
+        self._retry_after: dict[str, float] = {}
         self.cache: dict[str, str | None] = self._load()
-        self._miss_at: dict[str, float] = {}
 
     def _load(self) -> dict[str, str | None]:
         try:
-            if self.cache_file.is_file():
-                loaded = json.loads(self.cache_file.read_text(encoding="utf-8"))
-                # A failed historical request must not permanently hide a term that is reachable now.
-                return {key: value for key, value in loaded.items() if isinstance(value, str) and value}
-        except Exception as exc:  # noqa: BLE001
-            log.warning("读取网络检索缓存失败：%s", exc)
+            content = json.loads(self.cache_file.read_text(encoding="utf-8"))
+            if isinstance(content, dict):
+                return {name.strip(): text for name, text in content.items()
+                        if isinstance(name, str) and name.strip() and isinstance(text, str) and text.strip()}
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as exc:
+            logger.warning("Medical entity cache could not be read: %s", type(exc).__name__)
         return {}
 
     def _save(self) -> None:
+        temporary: Path | None = None
         try:
-            with self._lock:
+            with self._condition:
                 self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-                self.cache_file.write_text(json.dumps(self.cache, ensure_ascii=False), encoding="utf-8")
-        except Exception as exc:  # noqa: BLE001
-            log.warning("写入网络检索缓存失败：%s", exc)
+                snapshot = {name: text for name, text in self.cache.items() if text}
+                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.cache_file.parent,
+                                                 prefix=f".{self.cache_file.name}.", suffix=".tmp", delete=False) as handle:
+                    temporary = Path(handle.name)
+                    json.dump(snapshot, handle, ensure_ascii=False, sort_keys=True)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.replace(temporary, self.cache_file)
+        except OSError as exc:
+            logger.warning("Medical entity cache could not be saved: %s", type(exc).__name__)
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    logger.warning("Medical entity temporary cache could not be removed")
 
     def lookup_word(self, word: str) -> str | None:
-        name = (word or "").strip()
-        if not name:
-            return None
-        return self.search_entity_descriptions([name]).get(name)
+        names = _entity_names([word])
+        return self.search_entity_descriptions(names).get(names[0]) if names else None
 
     def search_entity_descriptions(self, words: list[str]) -> dict[str, str]:
-        names = list(dict.fromkeys(w for w in words if w and w.strip()))
+        names = _entity_names(words)
         if not names:
             return {}
-        now = time.monotonic()
-        with self._lock:
-            missing = [w for w in names if not self.cache.get(w)
-                       and now - self._miss_at.get(w, float("-inf")) >= 60]
-        if missing:
-            fetched = self.searcher.search_entity_descriptions(missing)
-            with self._lock:
-                for name in missing:
-                    self.cache[name] = fetched.get(name)
-                    if not self.cache[name]:
-                        self._miss_at[name] = time.monotonic()
-                    else:
-                        self._miss_at.pop(name, None)
+        with self._condition:
+            now = time.monotonic()
+            claimed = [name for name in names if not self.cache.get(name) and name not in self._pending
+                       and self._retry_after.get(name, float("-inf")) <= now]
+            self._pending.update(claimed)
+        if claimed:
+            fetched: dict[str, str] = {}
+            try:
+                response = self.searcher.search_entity_descriptions(claimed)
+                if isinstance(response, dict):
+                    fetched = response
+            except Exception as exc:  # noqa: BLE001 - A failing injected provider must also release waiting requests.
+                logger.warning("Medical entity batch lookup unavailable: %s", type(exc).__name__)
+            finally:
+                with self._condition:
+                    retry_at = time.monotonic() + NEGATIVE_CACHE_SECONDS
+                    for name in claimed:
+                        text = fetched.get(name)
+                        if isinstance(text, str) and text.strip():
+                            self.cache[name] = text
+                            self._retry_after.pop(name, None)
+                        else:
+                            self.cache[name] = None
+                            self._retry_after[name] = retry_at
+                    self._pending.difference_update(claimed)
+                    self._condition.notify_all()
             self._save()
-        with self._lock:
-            return {name: self.cache[name] for name in names if self.cache.get(name)}
+        with self._condition:
+            self._condition.wait_for(lambda: not any(name in self._pending for name in names))
+            return {name: text for name in names if isinstance(text := self.cache.get(name), str) and text}
 
 
 _dictionary: EncyclopediaDictionary | None = None
@@ -192,8 +229,7 @@ _dictionary_lock = threading.Lock()
 
 def dictionary() -> EncyclopediaDictionary:
     global _dictionary
-    if _dictionary is None:
-        with _dictionary_lock:
-            if _dictionary is None:
-                _dictionary = EncyclopediaDictionary()
-    return _dictionary
+    with _dictionary_lock:
+        if _dictionary is None:
+            _dictionary = EncyclopediaDictionary()
+        return _dictionary

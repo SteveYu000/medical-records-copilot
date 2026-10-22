@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """S7 神经外科关键查体前后对照（R1/R2/R3）。
 
 只做确定性抽取与对照：

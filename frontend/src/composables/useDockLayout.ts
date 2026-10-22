@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
   DOCK_MAX_WIDTH, DOCK_MIN_WIDTH, MAIN_MIN_WIDTH, STANDARD_DOCK_WIDTH, WIDE_DOCK_WIDTH, LAYOUT_STORAGE,

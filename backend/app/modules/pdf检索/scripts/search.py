@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """方案C 检索：Chroma 稠密 + BM25 稀疏 → RRF 融合 → 父块回溯（重排可选）。
 
 既可作为 CLI 运行，也可被 api.py 复用（load_resources / run_search）。

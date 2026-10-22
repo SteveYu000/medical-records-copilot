@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Generate a 50-case review test matrix with controlled defects.
 
 The cases cover complete records, history inconsistencies, missing content,

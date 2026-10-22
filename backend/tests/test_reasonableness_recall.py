@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """S3 召回链路：术语 + 检索关键词展开、父块聚合与部分失败容错。"""
 
 import pytest

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 export type WorkspacePage = 'writing' | 'inpatients' | 'admin'
 export type DockTab = 'write' | 'review'
 export type EditMode = 'read' | 'edit' | 'review'

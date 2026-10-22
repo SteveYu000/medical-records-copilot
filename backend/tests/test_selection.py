@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """S3.5 语义选择：白名单、限额、空结果与失败回退。"""
 
 from types import SimpleNamespace

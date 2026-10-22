@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Persist the patient history timeline and history-scoped recall.
 
 Revision ID: m3n4o5p6q7r8

@@ -1,4 +1,11 @@
+<!--
+SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
 <script setup lang="ts">
+import LicenseLinks from '../LicenseLinks.vue'
+
 const username = defineModel<string>('username', { required: true })
 const password = defineModel<string>('password', { required: true })
 defineProps<{
@@ -23,6 +30,11 @@ const emit = defineEmits<{ submit: [] }>()
       <p class="input-footnote">调试账号 doctor · 密码 demo-change-me</p>
       <p v-if="debugAdminHint" class="input-footnote">调试模式 · {{ debugAdminHint }}</p>
       <p v-if="message" role="alert">{{ message }}</p>
+      <LicenseLinks />
     </section>
   </div>
 </template>
+
+<style scoped>
+.auth-card { max-height: calc(100dvh - 40px); overflow-y: auto; }
+</style>

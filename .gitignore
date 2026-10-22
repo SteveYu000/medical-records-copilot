@@ -20,3 +20,10 @@ backend/app/modules/pdf检索/index/
 backend/app/modules/pdf检索/uploads/
 backend/modules/pdf检索/index/
 backend/modules/pdf检索/uploads/
+# Copyright-restricted local knowledge input; do not redistribute.
+backend/app/modules/pdf分块/父子分块算法（最终)/output/data.jsonl
+# Generated legal copies / corresponding source are recreated at frontend build.
+frontend/public/LICENSE.txt
+frontend/public/COPYRIGHT.txt
+frontend/public/source.tar.gz
+frontend/public/source-manifest.json

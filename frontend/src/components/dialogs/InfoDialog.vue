@@ -1,6 +1,12 @@
+<!--
+SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import Icon from '../../workstation/Icon.vue'
+import LicenseLinks from '../LicenseLinks.vue'
 import type { RuntimeConfig, User } from '../../api'
 
 const open = defineModel<boolean>('open', { required: true })
@@ -53,6 +59,7 @@ watch(open, value => {
       <p>系统将本次查房录入、录音转写核对、临床事实确认、辅助成文、合理性审查和版本导出集中在同一界面，并坚持“AI 只出初稿，医生最终确认”：所有建议需主动采纳，正文可逐句追溯到原始转写，确认版以不可变修订留痕，空缺信息不会被自动补成患者事实。</p>
       <div class="about-facts"><span>查房录音与回听</span><span>事实级溯源</span><span>辅助成文</span><span>合理性审查</span><span>确认版导出</span></div>
       <p class="about-note">当前为本地测试与竞赛演示版本，采用虚构患者与本地服务；确认版不等同于医院签署病历，真实身份认证、HIS / EMR 写回仍需院内接入。远程文本模型统一使用 OpenAI Responses 格式。</p>
+      <LicenseLinks />
     </template>
   </dialog>
 </template>

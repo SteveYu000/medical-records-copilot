@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """轻量 Redis 缓存（JSON 值 + TTL），用于指南检索等只读结果的复用。
 
 原则：

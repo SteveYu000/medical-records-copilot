@@ -1,7 +1,11 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 services:
   worker:
     build:
-      context: ./backend
+      context: .
+      dockerfile: backend/Dockerfile
       args: { INSTALL_ASR: "true" }
     environment:
       ASR_PROVIDER: qwen

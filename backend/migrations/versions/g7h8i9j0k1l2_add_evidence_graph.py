@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Add the evidence-chain graph to review runs.
 
 Revision ID: g7h8i9j0k1l2

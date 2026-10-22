@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """召回链路图：病名 → 查询 → 命中子块 → 父块/指南。"""
 
 from app.modules.reasonableness import recall_graph

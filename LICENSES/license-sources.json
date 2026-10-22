@@ -1,0 +1,50 @@
+{
+  "reviewed_on": "2026-10-22",
+  "files": [
+    {
+      "path": "LICENSE",
+      "license": "AGPL-3.0-only",
+      "source": "https://raw.githubusercontent.com/spdx/license-list-data/main/text/AGPL-3.0-only.txt",
+      "sha256": "d8a6cc31abc16b6748c7a21f21611f5a1ec33f67d22ca23d7da1c19b95496bee"
+    },
+    {
+      "path": "LICENSES/GPL-3.0-only.txt",
+      "license": "GPL-3.0-only",
+      "source": "https://raw.githubusercontent.com/spdx/license-list-data/main/text/GPL-3.0-only.txt",
+      "sha256": "fb981668c18a279e285fc4d83fba1e836cc84dd4daa73c9697d3cfd2d8aca6e0"
+    },
+    {
+      "path": "LICENSES/LGPL-3.0-only.txt",
+      "license": "LGPL-3.0-only",
+      "source": "https://github.com/psycopg/psycopg/blob/master/LICENSE.txt",
+      "sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+      "acquired_from": "Unmodified license text in installed psycopg 3.3.6 distribution; upstream license incorporates GPLv3."
+    },
+    {
+      "path": "LICENSES/MPL-2.0.txt",
+      "license": "MPL-2.0",
+      "source": "https://raw.githubusercontent.com/spdx/license-list-data/main/text/MPL-2.0.txt",
+      "sha256": "66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172"
+    },
+    {
+      "path": "frontend/scripts/third-party/Feather.txt",
+      "license": "MIT",
+      "source": "https://raw.githubusercontent.com/feathericons/feather/main/LICENSE",
+      "sha256": "308028e93fcf84972523cdf6e616f73168546b4953895f516d01287f16fe7bee"
+    },
+    {
+      "path": "frontend/scripts/third-party/Emscripten.txt",
+      "license": "MIT OR NCSA",
+      "source": "https://raw.githubusercontent.com/emscripten-core/emscripten/main/LICENSE",
+      "sha256": "620a78084fc7ca97c0b5dea9abf891f3ffcadfdbf305276f099c9c4e12fc1d86",
+      "note": "Preserved upstream toolchain notices; exact Wasm toolchain revision is not declared by libopus-wasm."
+    },
+    {
+      "path": "frontend/scripts/third-party/musl.txt",
+      "license": "MIT",
+      "source": "https://raw.githubusercontent.com/emscripten-core/emscripten/main/system/lib/libc/musl/COPYRIGHT",
+      "sha256": "b870108ec5e7790e9f9919064f1b9421d62d5f9b0e6c230c6adf7ea2da62e97b",
+      "note": "MIT applies to musl as a whole. Individual libc components retain additional terms identified in COPYRIGHT; the exact Wasm-linked subset is not asserted."
+    }
+  ]
+}

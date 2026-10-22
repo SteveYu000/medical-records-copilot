@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """S3 · 指南召回链路（代理 `app/modules/pdf检索` 混合检索服务）。
 
 链路：病名 → `recall_plan`（标准术语 + `retrieval_keys`）→ 逐 query 召回 →

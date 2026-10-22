@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Real Responses evaluation through actual application endpoints, with a NEW SQLite DB.
 
 Run from backend: python -m evaluation.evaluate_completion --output ../work/completion-evaluation

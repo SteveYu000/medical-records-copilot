@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """S4 评分：RRF 名次融合、归一化、排序与标签。"""
 
 from app.modules.reasonableness import scoring

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """指南知识库服务客户端（F-05 自动检索指南）。
 
 复用 `app/modules/pdf检索` 的混合检索服务（bge-m3 + BM25 + RRF + 父块回溯），

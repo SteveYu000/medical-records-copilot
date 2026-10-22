@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """S4 · 父块相关度评分：RRF（Reciprocal Rank Fusion）。
 
 把每个「病名 query」的检索结果看作一个有序列表，按名次融合：

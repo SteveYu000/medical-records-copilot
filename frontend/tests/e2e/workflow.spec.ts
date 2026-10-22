@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import { expect, test } from '@playwright/test'
 import { execFile } from 'node:child_process'
 import path from 'node:path'

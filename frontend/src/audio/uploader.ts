@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import { api, ApiError } from '../api'
 
 interface PendingChunk { sequence: number; data: Uint8Array<ArrayBuffer>; checksum?: string }

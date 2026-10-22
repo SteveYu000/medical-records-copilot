@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """S3.5 · 指南依据语义选择（可选）。
 
 大范围召回仍由 RRF 负责；这里只在一个已经过阈值过滤的小候选集内，让文本模型

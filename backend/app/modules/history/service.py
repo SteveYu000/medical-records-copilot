@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+
 """Retrieve a patient's confirmed historical records for review and reference.
 
 Only signed (confirmed) revisions are returned. Drafts, the current encounter,
