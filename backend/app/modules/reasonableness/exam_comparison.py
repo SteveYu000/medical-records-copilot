@@ -201,7 +201,9 @@ def _extract_pupils(text: str) -> tuple[dict[str, dict[str, Any]], list[dict[str
         for clause in _clauses(sentence):
             if "瞳孔" in clause:
                 seen_pupil = True
-            if "瞳孔" in clause or (seen_pupil and "对光反射" not in clause and _pupil_numbers(clause)):
+            continuation = (seen_pupil and "对光反射" not in clause and _pupil_numbers(clause)
+                            and (bool(_sides(clause)) or bool(re.search(r"毫米|mm(?!Hg)", clause, re.I))))
+            if "瞳孔" in clause or continuation:
                 sides = _sides(clause)
                 numbers = _pupil_numbers(clause)
                 qualitative = _pupil_qualitative(clause)

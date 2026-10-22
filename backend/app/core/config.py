@@ -75,7 +75,11 @@ class Settings(BaseSettings):
     review_interval_by_department: str = ""
     review_topk_children: int = 10
     review_top_parents: int = 5
+    review_recall_max_queries: int = 12  # 标准术语 + retrieval_keys 展开后的召回查询上限
     review_min_rrf: float = 0.12  # RRF 相关度阈值（0–1）；低于该值的父块被过滤
+    review_agentic_rerank_enabled: bool = False  # 大范围召回后，用小范围语义选择重排指南依据
+    review_rerank_candidates: int = 15  # 送入语义选择的候选父块上限
+    review_rerank_timeout_seconds: int = 20
     # 二级检索（网络爬虫，移植 HyKGE search_web）：本地指南 RAG 无依据时，抓 A+医学百科实体摘要
     reasonableness_web_enable: bool = False
     # Supplement local guidelines with web evidence for the primary diagnosis
@@ -143,6 +147,12 @@ class Settings(BaseSettings):
             raise ValueError("Invalid review_top_parents")
         if not 1 <= self.review_topk_children <= 100:
             raise ValueError("Invalid review_topk_children")
+        if not 1 <= self.review_recall_max_queries <= 50:
+            raise ValueError("Invalid review_recall_max_queries")
+        if not 1 <= self.review_rerank_candidates <= 50:
+            raise ValueError("Invalid review_rerank_candidates")
+        if not 5 <= self.review_rerank_timeout_seconds <= 120:
+            raise ValueError("Invalid review_rerank_timeout_seconds")
         if not 0 <= self.reasonableness_grade_fair <= self.reasonableness_grade_good <= 100:
             raise ValueError("Invalid reasonableness grade thresholds")
         if not 0 <= self.review_min_rrf <= 1:

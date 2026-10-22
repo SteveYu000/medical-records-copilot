@@ -9,6 +9,8 @@
   "chroma_collection": "chunks",
   "topk_dense": 30,
   "topk_sparse": 30,
+  "topk_phrase": 30,
+  "use_phrase": true,
   "topk_final": 10,
   "rrf_k": 60,
   "use_reranker": false,

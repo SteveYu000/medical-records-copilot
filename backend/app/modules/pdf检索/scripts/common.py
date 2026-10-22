@@ -1,6 +1,6 @@
 """pdf检索 · 方案C 公共工具：配置、bge-m3 编码、分词、路径。
 
-数据流：读取 `pdf分块` 的分块 jsonl → 建 Chroma 稠密索引 + BM25 稀疏索引 + Kùzu 图谱。
+数据流：读取 `pdf分块` 的分块 jsonl → 建 Chroma 稠密索引 + BM25 稀疏索引 + 字符 bigram 倒排 + Kùzu 图谱。
 所有产物落在本模块 `index/` 下，不依赖任何外部服务。
 """
 
@@ -27,6 +27,8 @@ DEFAULT_CONFIG = {
     "chroma_collection": "chunks",
     "topk_dense": 30,
     "topk_sparse": 30,
+    "topk_phrase": 30,
+    "use_phrase": True,
     "topk_final": 10,
     "rrf_k": 60,
     "use_reranker": False,
@@ -149,6 +151,24 @@ def save_bm25_corpus(index_dir: Path, corpus: dict) -> None:
     (index_dir / "bm25_corpus.pkl").write_bytes(pickle.dumps(corpus))
 
 
+def load_lexical(index_dir: Path) -> dict | None:
+    path = index_dir / "lexical.pkl"
+    if not path.is_file():
+        return None
+    import pickle
+
+    try:
+        return pickle.loads(path.read_bytes())
+    except (OSError, ValueError, EOFError, pickle.UnpicklingError):
+        return None
+
+
+def save_lexical(index_dir: Path, index: dict) -> None:
+    import pickle
+
+    (index_dir / "lexical.pkl").write_bytes(pickle.dumps(index, protocol=4))
+
+
 # --------------------------------------------------------------------------- #
 # bge-m3 编码（transformers + torch CPU，CLS pooling + L2 归一化）
 # --------------------------------------------------------------------------- #
@@ -245,11 +265,20 @@ class BGEM3Encoder:
 
         cache_dir = Path(cache_dir)
         cache_dir.mkdir(parents=True, exist_ok=True)
+        # 缓存必须绑定“模型 + 文本内容”；否则切换微调模型后重建索引会误用旧向量。
+        digest = hashlib.sha1()
+        digest.update(str(self.model_id).encode("utf-8"))
+        digest.update(b"\x00")
+        digest.update(str(self.max_length).encode("utf-8"))
+        for text in texts:
+            digest.update(b"\x00")
+            digest.update(text.encode("utf-8"))
+        version = digest.hexdigest()[:16]
         parts: list[np.ndarray] = []
         total = len(texts)
         for start in range(0, total, chunk):
             size = min(chunk, total - start)
-            part_file = cache_dir / f"part_{start:07d}.npy"
+            part_file = cache_dir / f"part_{version}_{start:07d}.npy"
             if part_file.is_file():
                 arr = np.load(part_file)
                 if arr.shape[0] == size:

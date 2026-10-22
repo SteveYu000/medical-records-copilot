@@ -18,7 +18,7 @@ import httpx
 from app.core.config import get_settings
 from app.modules.text_model.adapters import chat_response_text
 
-SYSTEM = ("你是影像科医生。请阅读用户上传的医学影像，输出结构化的「影像所见」与「影像印象」。"
+SYSTEM = ("你是影像科医生，专长神经外科影像片子的解读。请阅读用户上传的医学影像，输出结构化的「影像所见」与「影像印象」。"
           "只描述影像中可见内容，不臆断；不确定处写明不确定。")
 
 MIME = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",

@@ -332,3 +332,5 @@ onUnmounted(() => {
 
 return { ready, user, username, password, config, message, query, patients, total, offset, patient, rounds, currentRound, recordings, currentRecording, jobs, transcripts, transcript, review, draft, decisions, acknowledged, authBusy, busy, phase, elapsed, progress, audio, dirty, documentDirty, locked, canConfirm, kb, time, date, status, perform, login, logout, loadPatients, selectPatient, newRound, selectRound, selectRecording, refreshRecording, loadReview, startRecording, stopRecording, retryUpload, retryRecovered, abortInterrupted, retranscribe, decide, saveReview, confirmReview, seek }
 }
+
+export type Workspace = ReturnType<typeof useWorkspace>

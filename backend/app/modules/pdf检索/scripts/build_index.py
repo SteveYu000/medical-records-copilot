@@ -6,6 +6,7 @@
 产物（全部在 `index/` 下）：
     chroma/          Chroma 持久化集合（子块向量，可 upsert/过滤）
     bm25_corpus.pkl  BM25 语料（子块分词；检索时重建 BM25Okapi）
+    lexical.pkl      字符 bigram 倒排（精确短语召回）
     parents.pkl      父块表 chunk_id -> {content, heading_path, ...}
     graph.kuzu       Kùzu 嵌入式图（Document/Chunk + CONTAINS/PARENT_OF）
     manifest.json    建库统计
@@ -29,9 +30,11 @@ from common import (  # noqa: E402
     resolve_graph_path,
     resolve_path,
     save_bm25_corpus,
+    save_lexical,
     save_parents,
     tokenize,
 )
+from lexical import build as build_lexical  # noqa: E402
 
 CHROMA_BATCH = 2000
 
@@ -172,6 +175,10 @@ def main() -> int:
     children, parents, doc_ids = read_chunks(chunk_source)
     print(f"[read] docs={len(doc_ids)} parents={len(parents)} children={len(children)}")
 
+    lexical = build_lexical(children)
+    save_lexical(index_dir, lexical)
+    print(f"[lexical] chunks={len(lexical['ids'])} grams={len(lexical['postings'])}")
+
     build_chroma(index_dir, cfg, children)
 
     save_parents(index_dir, parents)
@@ -184,10 +191,11 @@ def main() -> int:
 
     manifest = {
         "chunk_source": str(chunk_source),
-        "embedding_model": cfg["embedding_model_id"],
+        "embedding_model": resolve_embedding_model(cfg, index_dir),
         "docs": len(doc_ids),
         "parents": len(parents),
         "children": len(children),
+        "lexical_grams": len(lexical["postings"]),
         "graph_db": str(graph_path),
     }
     (index_dir / "manifest.json").write_text(

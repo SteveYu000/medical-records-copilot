@@ -67,6 +67,24 @@ def _document_text(revision: DocumentRevision, document_type: str, budget: int) 
     return text[:max(0, budget - 1)].rstrip() + "…", True
 
 
+def _timeline(items: list[dict], current_admitted: datetime | None) -> list[dict]:
+    """Chronological view of the selected history items (oldest → newest)."""
+    ordered = sorted(items, key=lambda item: (
+        _parse(item.get("admitted_at")) or datetime.min.replace(tzinfo=timezone.utc),
+        item.get("admitted_at") or ""))
+    timeline = []
+    for sequence, item in enumerate(ordered, 1):
+        entry = dict(item)
+        entry["sequence"] = sequence
+        admitted = _parse(item.get("admitted_at"))
+        entry["days_before_current"] = (
+            (current_admitted - admitted).days
+            if current_admitted is not None and admitted is not None else None
+        )
+        timeline.append(entry)
+    return timeline
+
+
 def _confirmed_documents(db, encounter_id: str):
     documents = db.scalars(
         select(ClinicalDocument).where(ClinicalDocument.encounter_id == encounter_id)
@@ -146,6 +164,7 @@ def history_bundle(db, encounter: Encounter, *, limit: int = DEFAULT_LIMIT,
         "patient_id": encounter.patient_id,
         "encounter_id": encounter.id,
         "items": items,
+        "timeline": _timeline(items, current_admitted),
         "text": body,
         "truncated": truncated,
     }

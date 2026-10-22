@@ -30,7 +30,7 @@
 | `DOCUMENT_NORMALIZATION_MAX_TERMS` | `4` | 每次最多检索的术语，范围 1–8 |
 | `DOCUMENT_NORMALIZATION_MODEL_TIMEOUT_SECONDS` | `30` | 修改建议与独立核对各自的模型等待上限 |
 | `PDF_RETRIEVAL_URL` | 沿用现有配置 | 本地知识库服务地址 |
-| `DOCUMENT_LOCAL_KNOWLEDGE_PATH` | 空 | 直接检索的 JSONL 文件或目录；空时沿用 `modules/pdf检索/config.json` 的 `chunk_source` |
+| `DOCUMENT_LOCAL_KNOWLEDGE_PATH` | 空 | 直接检索的 JSONL 文件或目录；空时沿用 `app/modules/pdf检索/config.json` 的 `chunk_source` |
 
 本地检索每个查询最多取 3 条，查询读取超时 8 秒；联网使用已有超时配置。限量并行检索，总提示词只包含截断后的相关片段。前端整理请求等待上限为 300 秒，超过后可用同一请求键重试；生成时等待外部服务不占用数据库读事务，写回前重新验证来源和病历版本。
 

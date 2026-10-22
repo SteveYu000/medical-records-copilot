@@ -85,7 +85,26 @@ export interface EvidenceGraphNode {
   similarity: number | null; similarity_label: string | null; ref: string | null;
 }
 export interface EvidenceGraphEdge { from: string; to: string; relation: string; label: string }
-export interface EvidenceGraph { mode: 'ai' | 'rule'; summary: string; nodes: EvidenceGraphNode[]; edges: EvidenceGraphEdge[] }
+export interface EvidenceGraph { mode: 'ai' | 'rule' | 'recall'; summary: string; nodes: EvidenceGraphNode[]; edges: EvidenceGraphEdge[] }
+export interface RecallQuery {
+  term: string; query: string; query_kind: 'standard' | 'retrieval_key' | string;
+  scope: 'current' | 'history' | string; query_index: number; hit_count: number; error: string | null;
+}
+export interface HistoryTimelineItem {
+  encounter_id: string; department: string; admitted_at: string; discharged_at: string | null;
+  document_id: string; document_type: string; document_label: string; revision: number;
+  confirmed_at: number; text: string; sequence: number; days_before_current: number | null;
+}
+export interface HistoryGuideline {
+  parent_chunk_id: string; doc_id: string | null; heading_path: string | null;
+  relevance: number; relevance_label: string; matched_child_ids: string[]; matched_child_texts: string[];
+}
+export interface HistoryEvidence {
+  queries: string[]; guidelines: HistoryGuideline[]; error: string | null;
+}
+export interface RecallChain extends EvidenceGraph {
+  run_id: string; queries: RecallQuery[];
+}
 
 export interface ExamSource { kind: string; ref: string; quote: string; label: string }
 export interface ExamValue {
@@ -106,6 +125,11 @@ export interface ExamComparison {
   items: ExamComparisonItem[]; questions: ExamQuestion[];
 }
 
+export interface SelectionMeta {
+  enabled: boolean; mode: 'rrf' | 'rrf_fallback' | 'agentic'; model_id: string | null;
+  candidates: string[]; selected: string[]; reasons: Record<string, string>;
+  error: string | null; duration_ms: number;
+}
 export interface FactorScore { factor: string; score: number; reason: string }
 export interface ReasonablenessRun {
   id: string; encounter_id: string; document_id: string; state_version: number; total_score: number;
@@ -115,6 +139,9 @@ export interface ReasonablenessRun {
   guidelines: ReasonablenessGuideline[]; findings: ReasonablenessFinding[];
   exam_comparison?: ExamComparison | null;
   evidence_graph?: EvidenceGraph;
+  selection?: SelectionMeta | null;
+  history_timeline?: HistoryTimelineItem[] | null;
+  history_evidence?: HistoryEvidence | null;
   provenance?: {
     findings_engine: string; finding_sources: Record<string, number>; guideline_sources: Record<string, number>;
     similarity: Record<string, { method: string; field: string; range: number[]; threshold: number | null }>;
@@ -126,6 +153,8 @@ export const getReasonableness = (documentId: string) =>
   api<ReasonablenessRun | null>('/documents/' + documentId + '/reasonableness')
 export const runReasonableness = (documentId: string) =>
   api<ReasonablenessRun>('/documents/' + documentId + '/reasonableness', { method: 'POST' }, 120000)
+export const getReasonablenessRecall = (runId: string) =>
+  api<RecallChain>('/reasonableness/runs/' + runId + '/recall')
 export const decideReasonablenessFinding = (findingId: string, status: string) =>
   api<ReasonablenessFinding>('/reasonableness/findings/' + findingId, json('PATCH', { review_status: status }))
 export const decideReasonablenessQuestion = (runId: string, target: string, status: string, note?: string) =>

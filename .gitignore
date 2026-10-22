@@ -16,5 +16,7 @@ playwright-report/
 test-results/
 *.log
 # 指南检索生成物（本地 build_index 重建）
+backend/app/modules/pdf检索/index/
+backend/app/modules/pdf检索/uploads/
 backend/modules/pdf检索/index/
 backend/modules/pdf检索/uploads/

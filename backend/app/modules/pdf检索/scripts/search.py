@@ -19,12 +19,14 @@ from common import (  # noqa: E402
     BGEM3Encoder,
     load_bm25_corpus,
     load_config,
+    load_lexical,
     load_parents,
     resolve_chroma_dir,
     resolve_embedding_model,
     resolve_path,
     tokenize,
 )
+from lexical import search as phrase_search  # noqa: E402
 
 
 def build_bm25(index_dir: Path):
@@ -104,6 +106,7 @@ class SearchResources:
         self.encoder = BGEM3Encoder(self.model_id, cfg["embedding_batch"], cfg["embedding_maxlen"])
         self.bm25, self.bm25_ids = build_bm25(index_dir)
         self.parents = load_parents(index_dir)
+        self.lexical = load_lexical(index_dir)
         self._reranker = None
 
     def rerank(self, query: str, docs: list[str]) -> list[float]:
@@ -112,32 +115,21 @@ class SearchResources:
         return self._reranker.score(query, docs)
 
 
-def run_search(
+def _hydrate(
     resources: SearchResources,
     query: str,
-    topk: int | None = None,
-    doc: str | None = None,
-    min_score: float | None = None,
+    candidates: list[str],
+    query_vector,
+    topk: int | None,
+    min_score: float | None,
 ) -> list[dict]:
+    """把 RRF 候选兑现为带父块的回包；单查询与批量查询共用。"""
     import numpy as np
 
     cfg = resources.cfg
-    collection = resources.collection
-
-    qvec = resources.encoder.encode([query])[0]
-    d_hits = dense_hits(collection, qvec, cfg["topk_dense"])
-    s_hits = sparse_hits(resources.bm25, resources.bm25_ids, query, cfg["topk_sparse"])
-    fused = rrf_fuse([d_hits, s_hits], cfg["rrf_k"])
-    if doc:
-        allowed = set(collection.get(where={"doc_id": doc})["ids"])
-        fused = [i for i in fused if i in allowed]
-    candidates = fused[: max(cfg["topk_dense"], cfg["topk_final"] * 3)]
-
-    if not candidates:
-        return []
-    fetched = collection.get(ids=candidates, include=["documents", "metadatas", "embeddings"])
+    fetched = resources.collection.get(ids=candidates, include=["documents", "metadatas", "embeddings"])
     embeddings = fetched.get("embeddings")
-    query_vector = np.asarray(qvec, dtype="float32")
+    query_vector = np.asarray(query_vector, dtype="float32")
     by_id: dict[str, dict] = {}
     for index, cid in enumerate(fetched["ids"]):
         vector = embeddings[index] if embeddings is not None else None
@@ -176,6 +168,63 @@ def run_search(
         if len(results) >= topk:
             break
     return results
+
+
+def run_search(
+    resources: SearchResources,
+    query: str,
+    topk: int | None = None,
+    doc: str | None = None,
+    min_score: float | None = None,
+) -> list[dict]:
+    cfg = resources.cfg
+    qvec = resources.encoder.encode([query])[0]
+    d_hits = dense_hits(resources.collection, qvec, cfg["topk_dense"])
+    s_hits = sparse_hits(resources.bm25, resources.bm25_ids, query, cfg["topk_sparse"])
+    p_hits = (phrase_search(resources.lexical, query, cfg.get("topk_phrase", 30))
+              if cfg.get("use_phrase", True) else [])
+    fused = rrf_fuse([d_hits, s_hits, p_hits], cfg["rrf_k"])
+    if doc:
+        allowed = set(resources.collection.get(where={"doc_id": doc})["ids"])
+        fused = [i for i in fused if i in allowed]
+    candidates = fused[: max(cfg["topk_dense"], cfg["topk_final"] * 3)]
+    if not candidates:
+        return []
+    return _hydrate(resources, query, candidates, qvec, topk, min_score)
+
+
+def run_search_many(
+    resources: SearchResources,
+    queries: list[str],
+    topk: int | None = None,
+    doc: str | None = None,
+    min_score: float | None = None,
+) -> list[dict]:
+    """批量召回：一次编码、一次 Chroma 多 query，避免多次 HTTP/模型调用。"""
+    cleaned = [query for query in queries if query and query.strip()]
+    if not cleaned:
+        return []
+    cfg = resources.cfg
+    collection = resources.collection
+    qvecs = resources.encoder.encode(cleaned)
+    dense_lists = collection.query(query_embeddings=qvecs, n_results=cfg["topk_dense"]).get("ids") or []
+    allowed = None
+    if doc:
+        allowed = set(collection.get(where={"doc_id": doc})["ids"])
+    payloads = []
+    for index, query in enumerate(cleaned):
+        d_hits = dense_lists[index] if index < len(dense_lists) else []
+        s_hits = sparse_hits(resources.bm25, resources.bm25_ids, query, cfg["topk_sparse"])
+        p_hits = (phrase_search(resources.lexical, query, cfg.get("topk_phrase", 30))
+                  if cfg.get("use_phrase", True) else [])
+        fused = rrf_fuse([d_hits, s_hits, p_hits], cfg["rrf_k"])
+        if allowed is not None:
+            fused = [item for item in fused if item in allowed]
+        candidates = fused[: max(cfg["topk_dense"], cfg["topk_final"] * 3)]
+        results = (_hydrate(resources, query, candidates, qvecs[index], topk, min_score)
+                   if candidates else [])
+        payloads.append({"query": query, "count": len(results), "results": results})
+    return payloads
 
 
 def main() -> int:

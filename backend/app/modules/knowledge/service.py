@@ -1,6 +1,6 @@
 """指南知识库服务客户端（F-05 自动检索指南）。
 
-复用 `modules/pdf检索` 的混合检索服务（bge-m3 + BM25 + RRF + 父块回溯），
+复用 `app/modules/pdf检索` 的混合检索服务（bge-m3 + BM25 + RRF + 父块回溯），
 本模块只做 HTTP 代理，不在主后端进程内加载检索模型/向量库。
 
 服务地址由 `PDF_RETRIEVAL_URL` 配置；未配置或不可用时统一返回 503。
@@ -90,6 +90,48 @@ def search(query: str, topk: int = 5, doc: str | None = None, min_score: float |
     cache.set(CACHE_NAMESPACE, payload, get_settings().knowledge_cache_ttl_seconds,
               "search", version, query, topk, doc or "", min_score)
     return {**payload, "cached": False}
+
+
+def search_many(queries: list[str], topk: int = 5, doc: str | None = None,
+                min_score: float | None = None, *, timeout_seconds: float | None = None) -> list[dict]:
+    """批量检索：缓存命中的 query 直接复用，其余合并成一次 `/search/batch`。"""
+    cleaned = list(dict.fromkeys(q for q in queries if isinstance(q, str) and q.strip()))
+    if not cleaned:
+        return []
+    version = _index_version()
+    cached = {
+        query: cache.get(CACHE_NAMESPACE, "search", version, query, topk, doc or "", min_score)
+        for query in cleaned
+    }
+    misses = [query for query in cleaned if cached[query] is None]
+    fetched: dict[str, dict] = {}
+    if misses:
+        body: dict = {"queries": misses, "topk": topk}
+        if doc:
+            body["doc"] = doc
+        if min_score is not None:
+            body["min_score"] = min_score
+        options = ({"timeout": httpx.Timeout(timeout_seconds, connect=min(2.0, timeout_seconds))}
+                   if timeout_seconds else {})
+        payload = _request("POST", "/search/batch", json=body, **options)
+        for item in payload.get("results", []):
+            if not isinstance(item, dict):
+                continue
+            query = item.get("query")
+            if query not in cached:
+                continue
+            result = {"query": query, "model": payload.get("model"),
+                      "count": len(item.get("results", [])), "results": item.get("results", [])}
+            fetched[query] = result
+            cache.set(CACHE_NAMESPACE, result, get_settings().knowledge_cache_ttl_seconds,
+                      "search", version, query, topk, doc or "", min_score)
+    results = []
+    for query in cleaned:
+        hit = cached[query]
+        payload = hit if hit is not None else fetched.get(query)
+        if payload is not None:
+            results.append({**payload, "cached": hit is not None})
+    return results
 
 
 def clear_cache() -> int:

@@ -1,6 +1,6 @@
 # 指南检索（F-05）接入说明
 
-把 `modules/pdf检索` 的混合检索能力接入病历审查：审查流水线按病名检索院内指南，
+把 `app/modules/pdf检索` 的混合检索能力接入病历审查：审查流水线按病名检索院内指南，
 在“审查病历”页展示依据；指南内容不自动写入病历正文。
 
 ## 架构
@@ -8,7 +8,7 @@
 ```
 前端 ReasonablenessPanel（“审查病历”页）
    → 主后端 reasonableness 流水线 → knowledge.search（app/modules/knowledge）
-      → HTTP 调用独立检索服务（modules/pdf检索，PDF_RETRIEVAL_URL）
+      → HTTP 调用独立检索服务（app/modules/pdf检索，PDF_RETRIEVAL_URL）
          → bge-m3 稠密 + BM25 稀疏 → RRF 融合 → 父块回溯
 ```
 
@@ -52,7 +52,7 @@
 ## 运行检索服务
 
 ```bash
-cd modules/pdf检索
+cd app/modules/pdf检索
 python scripts/build_index.py                 # 首次或数据更新后建库
 python -m uvicorn api:app --host 127.0.0.1 --port 8077
 ```
@@ -62,5 +62,5 @@ python -m uvicorn api:app --host 127.0.0.1 --port 8077
 ## 注意
 
 - 检索服务与主后端的依赖不同（前者含 torch/transformers/chromadb），建议独立进程/容器运行。
-- Windows 下 Chroma/Kùzu 需要纯 ASCII 路径，`modules/pdf检索/scripts/common.py` 已做临时目录回退。
+- Windows 下 Chroma/Kùzu 需要纯 ASCII 路径，`app/modules/pdf检索/scripts/common.py` 已做临时目录回退。
 - 若上传了新指南或微调了模型，需重建索引后再检索。

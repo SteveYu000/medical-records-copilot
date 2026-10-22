@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $fixtureRoot = 'C:\dev fixtures\medical-records-copilot'
 $fixturePython = Join-Path $fixtureRoot '.venv\Scripts\python.exe'
 $fixtureVite = Join-Path $fixtureRoot 'frontend\node_modules\vite\bin\vite.js'
-$fixtureRag = Join-Path $fixtureRoot 'backend\modules\pdf检索'
+$fixtureRag = Join-Path $fixtureRoot 'backend\app\modules\pdf检索'
 $fixtureTime = [datetime]'2026-10-15T00:00:00.1234567Z'
 $fixtureNonce = '1234567890abcdef1234567890abcdef'
 function New-FixtureProcess($Id, $Parent, $Path, $Command, $Seconds) {

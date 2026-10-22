@@ -4,7 +4,12 @@ from app.core.db import get_db
 from app.modules.identity.models import User
 from app.modules.identity.service import current_user
 from app.modules.reasonableness import service
-from app.modules.reasonableness.schemas import FindingDecisionInput, QuestionDecisionInput, ReviewRunView
+from app.modules.reasonableness.schemas import (
+    FindingDecisionInput,
+    QuestionDecisionInput,
+    RecallChainView,
+    ReviewRunView,
+)
 
 router = APIRouter(tags=["reasonableness"])
 
@@ -26,6 +31,12 @@ def run(document_id: str, force: bool = Query(True), user: User = Depends(curren
 def for_encounter(encounter_id: str, user: User = Depends(current_user), db=Depends(get_db, scope="function")):
     """本次住院历次审查记录。"""
     return service.list_for_encounter(db, user, encounter_id)
+
+
+@router.get("/reasonableness/runs/{run_id}/recall", response_model=RecallChainView)
+def recall(run_id: str, user: User = Depends(current_user), db=Depends(get_db, scope="function")):
+    """某次审查的召回链路：病名 → 查询 → 命中子块 → 父块（图形化数据）。"""
+    return service.recall_view(db, user, run_id)
 
 
 @router.patch("/reasonableness/findings/{finding_id}")

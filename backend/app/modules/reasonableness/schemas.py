@@ -78,6 +78,28 @@ class ReviewRunView(BaseModel):
     evidence_graph: dict | None = None
     provenance: dict | None = None
     exam_comparison: dict | None = None
+    selection: dict | None = None
+    history_timeline: list[dict] | None = None
+    history_evidence: dict | None = None
+
+
+class RecallQueryView(BaseModel):
+    term: str
+    query: str
+    query_kind: str
+    scope: str = "current"
+    query_index: int
+    hit_count: int
+    error: str | None = None
+
+
+class RecallChainView(BaseModel):
+    run_id: str
+    mode: str
+    summary: str
+    nodes: list[dict] = Field(default_factory=list)
+    edges: list[dict] = Field(default_factory=list)
+    queries: list[RecallQueryView] = Field(default_factory=list)
 
 
 FactorName = Literal["timeline", "completeness", "triad_consistency",

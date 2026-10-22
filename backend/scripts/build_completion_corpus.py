@@ -77,9 +77,9 @@ def build(ids: list[str], tokens: list[list[str]], headings: dict[str, str],
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--corpus", type=Path,
-                        default=Path("modules/pdf检索/index/bm25_corpus.pkl"))
+                        default=Path("app/modules/pdf检索/index/bm25_corpus.pkl"))
     parser.add_argument("--parents", type=Path,
-                        default=Path("modules/pdf检索/index/parents.pkl"))
+                        default=Path("app/modules/pdf检索/index/parents.pkl"))
     parser.add_argument("--output", type=Path, default=Path("data/completion_corpus.json"))
     parser.add_argument("--min-count", type=int, default=2)
     parser.add_argument("--limit", type=int, default=30000)

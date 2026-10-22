@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
-  decideReasonablenessFinding, decideReasonablenessQuestion, getReasonableness, runReasonableness,
+  decideReasonablenessFinding, decideReasonablenessQuestion, getReasonableness,
+  getReasonablenessRecall, runReasonableness,
   type EvidenceGraphEdge, type EvidenceGraphNode,
   type ExamComparisonItem, type ExamQuestion,
   type ReasonablenessFinding, type ReasonablenessGuideline, type ReasonablenessRun,
+  type RecallChain,
 } from '../api'
 import type { ClinicalDocument } from '../completion/types'
+import RecallChainGraph from './RecallChainGraph.vue'
 
 const props = defineProps<{ documentId?: string; document?: ClinicalDocument | null }>()
 const emit = defineEmits<{ busy: [value: boolean] }>()
@@ -14,6 +17,9 @@ const run = ref<ReasonablenessRun | null>(null)
 const busy = ref(false)
 const error = ref('')
 const info = ref('')
+const recall = ref<RecallChain | null>(null)
+const recallBusy = ref(false)
+const recallError = ref('')
 let requestVersion = 0
 watch(busy, value => emit('busy', value), { flush: 'sync' })
 onUnmounted(() => { requestVersion++; emit('busy', false) })
@@ -38,6 +44,13 @@ const webCount = computed(() => run.value?.provenance?.guideline_sources?.web_se
   ?? (run.value?.guidelines ?? []).filter(item => item.source === 'web_search').length)
 const kbThreshold = computed(() => run.value?.provenance?.similarity?.knowledge_base?.threshold ?? 0.12)
 const webThreshold = computed(() => run.value?.provenance?.similarity?.web_search?.threshold ?? null)
+const selectionLabel = computed(() => {
+  const meta = run.value?.selection
+  if (!meta) return '未记录'
+  if (meta.mode === 'agentic') return `语义选择 ${meta.candidates.length} → ${meta.selected.length}`
+  if (meta.mode === 'rrf_fallback') return `RRF 回退${meta.error ? '（' + meta.error + '）' : ''}`
+  return meta.enabled ? 'RRF（模型不可用）' : 'RRF（未启用语义选择）'
+})
 function similarityText(item: ReasonablenessGuideline) {
   if (item.source === 'web_search' && (item.similarity_type === 'unavailable' || item.low_confidence)) return '未计算向量'
   return Math.round(((item.similarity ?? item.relevance) ?? 0) * 100) + '%'
@@ -117,6 +130,8 @@ async function load() {
     const result = await getReasonableness(props.documentId)
     if (version !== requestVersion) return
     run.value = result
+    recall.value = null
+    recallError.value = ''
     info.value = run.value ? '上次审查 · ' + new Date(run.value.scored_at * 1000).toLocaleString('zh-CN') : '尚未审查，可运行一次。'
   } catch (caught) { if (version === requestVersion) error.value = (caught as Error).message }
   finally { if (version === requestVersion) busy.value = false }
@@ -130,10 +145,29 @@ async function execute() {
     const result = await runReasonableness(props.documentId)
     if (version !== requestVersion) return false
     run.value = result
+    recall.value = null
+    recallError.value = ''
     info.value = '审查完成 · ' + run.value.grade + ' · ' + run.value.total_score + ' 分'
+    void loadRecall()
     return true
   } catch (caught) { if (version === requestVersion) error.value = (caught as Error).message; return false }
   finally { if (version === requestVersion) busy.value = false }
+}
+
+async function loadRecall() {
+  if (!run.value?.id) return
+  const version = requestVersion
+  recallBusy.value = true
+  recallError.value = ''
+  try {
+    const result = await getReasonablenessRecall(run.value.id)
+    if (version !== requestVersion) return
+    recall.value = result
+  } catch (caught) {
+    if (version === requestVersion) recallError.value = (caught as Error).message
+  } finally {
+    recallBusy.value = false
+  }
 }
 
 async function decide(item: ReasonablenessFinding, status: string) {
@@ -230,7 +264,11 @@ function highlightGuideline(item: ReasonablenessGuideline) {
   return html
 }
 
-watch(() => props.documentId, () => { run.value = null; info.value = ''; error.value = ''; void load() })
+watch(() => props.documentId, () => {
+  run.value = null; info.value = ''; error.value = ''
+  recall.value = null; recallError.value = ''; recallBusy.value = false
+  void load()
+})
 onMounted(() => { if (props.documentId) void load() })
 defineExpose({ execute })
 </script>
@@ -255,6 +293,8 @@ defineExpose({ execute })
             <span class="badge badge-neutral">{{ similarityType(g) }} · 阈值 {{ g.similarity_threshold ?? (g.source === 'web_search' ? webThreshold : kbThreshold) }}</span>
             <span class="badge badge-neutral">{{ g.heading_path || g.doc_id || '指南' }}</span>
             <span class="badge badge-neutral">命中子块 {{ g.matched_child_ids.length }} 段（标红）</span></div>
+          <p v-if="run?.selection?.reasons?.[g.parent_chunk_id]" class="muted">
+            选择理由：{{ run.selection.reasons[g.parent_chunk_id] }}</p>
           <p class="muted" v-html="highlightGuideline(g)"></p>
         </div>
       </div>
@@ -275,6 +315,7 @@ defineExpose({ execute })
           指南依据 {{ run.guidelines.length }} 条（本地知识库 {{ localCount }}，网络检索 {{ webCount }}{{ run.provenance?.web_search_enabled === false ? '（未启用）' : '' }}）。</p>
         <p class="muted">文本模型 {{ run.model_id || '未使用' }} 仅用于病史整合与术语抽取，不生成审查结论。
           知识库相似度为 RRF 融合相关度（阈值 {{ kbThreshold }}）；网络检索{{ run.provenance?.web_search_enabled === false ? '（未启用）' : '' }}为向量余弦（阈值 {{ webThreshold ?? '—' }}）。</p>
+        <p class="muted">指南依据选择：{{ selectionLabel }}<template v-if="run.selection?.duration_ms"> · {{ run.selection.duration_ms }}ms</template></p>
       </div>
       <div v-if="run" class="reason-factors">
         <div v-for="f in run.factor_scores" :key="f.factor" class="reason-factor">
@@ -332,6 +373,39 @@ defineExpose({ execute })
       </div>
     </section>
 
+    <!-- 既往时间线与历史召回 -->
+    <section v-if="run?.history_timeline?.length || run?.history_evidence" class="history-timeline">
+      <div class="section-heading"><h3>既往时间线</h3>
+        <span v-if="run?.history_timeline?.length" class="badge badge-neutral">
+          {{ run.history_timeline.length }} 次就诊</span></div>
+      <ol v-if="run?.history_timeline?.length" class="history-list">
+        <li v-for="item in run.history_timeline" :key="item.encounter_id + ':' + item.sequence">
+          <div class="history-head">
+            <strong>{{ (item.admitted_at || '').slice(0, 10) }}</strong>
+            <span class="badge badge-neutral">{{ item.department }}</span>
+            <span class="badge badge-neutral">{{ item.document_label }} · v{{ item.revision }}</span>
+            <span v-if="item.days_before_current !== null" class="badge badge-blue">
+              距本次 {{ item.days_before_current }} 天</span>
+          </div>
+          <p class="muted">{{ item.text }}</p>
+        </li>
+      </ol>
+      <div v-if="run?.history_evidence?.guidelines?.length" class="history-evidence">
+        <h4>既往病名召回依据</h4>
+        <article v-for="item in run.history_evidence.guidelines" :key="item.parent_chunk_id"
+                 class="history-evidence-item">
+          <div class="reason-guideline-head">
+            <span class="badge badge-neutral">{{ item.heading_path || item.doc_id || '指南' }}</span>
+            <span class="badge badge-blue">{{ item.relevance_label }} ·
+              {{ Math.round((item.relevance || 0) * 100) }}%</span>
+          </div>
+          <p class="muted">{{ (item.matched_child_texts || []).join(' / ') }}</p>
+        </article>
+      </div>
+      <p v-if="run?.history_evidence?.error" class="reason-degrade">
+        既往召回失败：{{ run.history_evidence.error }}</p>
+    </section>
+
     <!-- 分级提示 -->
     <section class="reason-findings">
       <article v-for="item in run?.findings ?? []" :key="item.id" class="reason-finding" :class="'sev-' + item.severity">
@@ -376,6 +450,21 @@ defineExpose({ execute })
       </div>
       <p v-else class="muted">暂无证据链，运行审查后生成。</p>
     </section>
+
+    <!-- 召回链路 · 图形 -->
+    <section class="reason-graph">
+      <div class="section-heading"><h3>召回链路 · 图形</h3>
+        <span v-if="recall" class="badge badge-neutral">{{ recall.queries.length }} 条查询</span>
+        <div class="graph-actions">
+          <button class="text-button" :disabled="!run || recallBusy" @click="loadRecall">
+            {{ recallBusy ? '查询中…' : (recall ? '刷新链路' : '查询链路') }}
+          </button>
+        </div>
+      </div>
+      <p v-if="recallError" class="reason-error" role="alert">{{ recallError }}</p>
+      <RecallChainGraph v-if="recall" :chain="recall" />
+      <p v-else class="muted">运行审查后查询召回链路：病名 → 查询 → 命中子块 → 父块。</p>
+    </section>
   </div>
 </template>
 
@@ -402,6 +491,19 @@ defineExpose({ execute })
 .type-conclusion { color: #1f2d3d; } .type-query { color: #4a5568; }
 .graph-detail { flex-basis: 100%; margin-left: 24px; color: #6b7480; font-size: 11px; }
 .reason-noev { color: #8a6d3b; background: #fdf3d7; border-radius: 6px; padding: 6px 8px; font-size: 12px; }
+.history-timeline { border: 1px solid var(--line, #e3e3e3); border-radius: 8px; padding: 8px 10px; }
+.history-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.history-list > li { border-left: 3px solid #2e6da4; padding: 6px 10px; background: #f8fafc;
+  border-radius: 0 6px 6px 0; }
+.history-head { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 4px;
+  font-size: 12px; }
+.history-list p { margin: 0; max-height: 120px; overflow: auto; white-space: pre-wrap; font-size: 12px;
+  line-height: 1.5; }
+.history-evidence { margin-top: 10px; border-top: 1px dashed #e3e7ed; padding-top: 8px; }
+.history-evidence h4 { margin: 0 0 6px; font-size: 13px; }
+.history-evidence-item { border: 1px solid var(--line, #e3e3e3); border-radius: 6px; padding: 6px 9px;
+  margin-bottom: 6px; }
+.history-evidence-item p { margin: 0; font-size: 12px; line-height: 1.5; }
 .reason-factors { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
 .reason-factor { display: grid; grid-template-columns: 96px 1fr 32px; align-items: center; gap: 6px; font-size: 12px; }
 .reason-bar { background: #eef1f5; border-radius: 4px; height: 8px; overflow: hidden; }

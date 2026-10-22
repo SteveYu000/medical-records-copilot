@@ -160,3 +160,34 @@ def test_cache_skips_oversized_values(monkeypatch):
     cache.set("knowledge", {"big": "x" * 100}, 60, "k")
     assert stored == []                            # 超过上限，跳过写入
     cache.reset()
+
+
+def test_search_many_batches_uncached_queries_and_reuses_cache(monkeypatch):
+    store: dict = {}
+    monkeypatch.setattr(service.cache, "get", lambda ns, *parts: store.get((ns, *parts)))
+    monkeypatch.setattr(service.cache, "set",
+                        lambda ns, value, ttl, *parts: store.__setitem__((ns, *parts), value))
+    monkeypatch.setattr(service, "_index_version", lambda: "base")
+    calls: list[list[str]] = []
+
+    def fake_request(method, path, **kwargs):
+        assert method == "POST" and path == "/search/batch"
+        calls.append(list(kwargs["json"]["queries"]))
+        return {"model": "stub", "results": [
+            {"query": query, "count": 1,
+             "results": [{"rank": 0, "chunk_id": f"c-{query}", "content": query}]}
+            for query in kwargs["json"]["queries"]]}
+
+    monkeypatch.setattr(service, "_request", fake_request)
+
+    first = service.search_many(["a", "b", "a"], topk=3)
+    assert calls == [["a", "b"]]
+    assert [item["query"] for item in first] == ["a", "b"]
+    assert all(item["cached"] is False for item in first)
+
+    second = service.search_many(["a", "b"], topk=3)
+    assert calls == [["a", "b"]]                   # 全部命中缓存，不再请求
+    assert all(item["cached"] is True for item in second)
+
+    service.search_many(["a", "c"], topk=3)
+    assert calls == [["a", "b"], ["c"]]            # 只批量请求未命中的 c

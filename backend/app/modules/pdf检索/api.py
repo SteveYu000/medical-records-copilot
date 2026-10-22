@@ -3,11 +3,12 @@
 提供混合检索、Markdown 增量入库、领域微调任务与发布/回滚接口，供 backend 或前端调用。
 
 启动：
-    uvicorn api:app --reload --port 8077        # 在 modules/pdf检索 目录下
+    uvicorn api:app --reload --port 8077        # 在 app/modules/pdf检索 目录下
 接口：
     GET  /health
     GET  /manifest
     POST /search            {query, topk?, doc?}
+    POST /search/batch      {queries[], topk?, doc?}
     POST /ingest            上传文件（multipart，字段 file）
     POST /finetune          {max_pairs?, max_steps?, epochs?, batch_size?, activate?} -> job
     GET  /finetune          列出任务
@@ -29,7 +30,7 @@ from pathlib import Path
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 SCRIPTS = Path(__file__).resolve().parent / "scripts"
 sys.path.insert(0, str(SCRIPTS))
@@ -41,7 +42,7 @@ from common import (  # noqa: E402
     resolve_path,
     save_releases,
 )
-from search import SearchResources, run_search  # noqa: E402
+from search import SearchResources, run_search, run_search_many  # noqa: E402
 
 app = FastAPI(title="pdf检索 API", version="0.1.0")
 app.add_middleware(
@@ -79,6 +80,13 @@ class SearchRequest(BaseModel):
     min_score: float | None = None  # 稠密相似度阈值（cosine）；低于阈值的命中被丢弃
 
 
+class BatchSearchRequest(BaseModel):
+    queries: list[str] = Field(min_length=1, max_length=64)
+    topk: int | None = None
+    doc: str | None = None
+    min_score: float | None = None
+
+
 class EmbedRequest(BaseModel):
     texts: list[str]  # 返回归一化向量的文本（用于二级检索的相关度过滤）
 
@@ -90,6 +98,7 @@ class FinetuneRequest(BaseModel):
     max_steps: int = 0
     batch_size: int = 8
     lr: float = 2e-5
+    max_length: int = 128
     version: str | None = None
     activate: bool = False
 
@@ -129,6 +138,16 @@ def search(req: SearchRequest) -> dict:
     results = run_search(resources, req.query, req.topk, req.doc, req.min_score)
     return {"query": req.query, "model": resources.model_id, "count": len(results),
             "min_score": req.min_score, "results": results}
+
+
+@app.post("/search/batch")
+def search_batch(req: BatchSearchRequest) -> dict:
+    try:
+        resources = get_resources()
+    except Exception as exc:  # 索引未建好等
+        raise HTTPException(status_code=503, detail=f"资源未就绪：{exc}")
+    results = run_search_many(resources, req.queries, req.topk, req.doc, req.min_score)
+    return {"model": resources.model_id, "count": len(results), "results": results}
 
 
 @app.post("/embed")
@@ -186,6 +205,7 @@ def _run_finetune(job_id: str, req: FinetuneRequest) -> None:
             epochs=req.epochs,
             batch_size=req.batch_size,
             lr=req.lr,
+            max_length=req.max_length,
             warmup_steps=10,
             save=True,
             eval_pairs=eval_pool,

@@ -142,6 +142,7 @@ def finetune(
     save: bool,
     eval_pairs: list[dict] | None = None,
     eval_k: int = 10,
+    warmup_steps: int = 0,
 ) -> tuple[dict, dict]:
     import torch
     import torch.nn.functional as F
@@ -154,10 +155,19 @@ def finetune(
     )
     print(f"baseline recall@{eval_k}: {baseline}", flush=True)
 
+    total_steps = max_steps if max_steps > 0 else max(1, math.ceil(len(pairs) / batch_size) * epochs)
     optimizer = torch.optim.AdamW(model.parameters(), lr=lr)
+    warmup = min(max(0, warmup_steps), max(0, total_steps - 1))
+
+    def _lr_scale(step: int) -> float:
+        if warmup and step < warmup:
+            return (step + 1) / warmup
+        progress = (step - warmup) / max(1, total_steps - warmup)
+        return 0.5 * (1 + math.cos(math.pi * min(1.0, progress)))
+
+    scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, _lr_scale)
     model.train()
 
-    total_steps = max_steps if max_steps > 0 else max(1, math.ceil(len(pairs) / batch_size) * epochs)
     rng = random.Random(42)
     t0 = time.time()
     for step in range(total_steps):
@@ -172,6 +182,7 @@ def finetune(
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
+        scheduler.step()
         if (step + 1) % 5 == 0 or step == 0 or step + 1 == total_steps:
             print(f"step {step + 1}/{total_steps} loss={loss.item():.4f} ({time.time() - t0:.0f}s)", flush=True)
 
@@ -186,7 +197,7 @@ def finetune(
         out_dir.mkdir(parents=True, exist_ok=True)
         model.save_pretrained(str(out_dir))
         tokenizer.save_pretrained(str(out_dir))
-    model_config = {"out_dir": str(out_dir), "steps": total_steps, "base_model": base_model}
+    model_config = {"out_dir": str(out_dir), "steps": total_steps, "base_model": base_model, "warmup_steps": warmup}
     return model_config, metrics
 
 
@@ -255,6 +266,7 @@ def main() -> int:
     parser.add_argument("--max-steps", type=int, default=0, help=">0 时覆盖 epochs")
     parser.add_argument("--batch-size", type=int, default=8)
     parser.add_argument("--lr", type=float, default=2e-5)
+    parser.add_argument("--warmup-steps", type=int, default=10)
     parser.add_argument("--max-length", type=int, default=128)
     parser.add_argument("--version", default=None)
     parser.add_argument("--register", action="store_true", help="登记发布（不激活）")
@@ -308,6 +320,7 @@ def main() -> int:
         save=not args.no_save,
         eval_pairs=eval_pool,
         eval_k=10,
+        warmup_steps=args.warmup_steps,
     )
     print(f"metrics: {metrics}")
 

@@ -22,7 +22,7 @@ class GuidelineSearch(BaseModel):
 
 
 def guideline_search(raw: dict, fallback_query: str = "") -> GuidelineSearch:
-    """把 `modules/pdf检索` 服务的返回映射为接口响应模型。"""
+    """把 `app/modules/pdf检索` 服务的返回映射为接口响应模型。"""
     results = [
         GuidelineHit(
             rank=item.get("rank", 0),

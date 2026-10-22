@@ -73,7 +73,7 @@ flowchart LR
 - `scoring.rrf_score_parents` 做 **RRF 融合**，再**按 RRF 相关度阈值 `review_min_rrf`（默认 0.12）过滤**，取 Top-5。过滤只看 RRF 指标，不看稠密分数。
 - 全部低于阈值且 `REASONABLENESS_WEB_ENABLE=true` → **二级爬虫检索（移植 HyKGE `utils/search_web`）**：抓取 **A+医学百科**（`a-hospital.com/w/{病名}`）首段摘要，用 `knowledge.embed` 做“查询—摘要” cosine 过滤（`reasonableness_web_sim_threshold`，默认 **0.2**），命中摘要作为「指南依据」（`doc_id=web:a-hospital.com`）。
 - 仍为空 → 记 `no_evidence`，提示「未检索到 RRF 相关度不低于阈值的指南依据 —— **不知道**」；web 失败记 `web_unavailable`。
-- 实现：`reasonableness/web_search.py`（`WebSearcher` 抓取 + `EncyclopediaDictionary` 缓存）、`service._web_guidelines`；检索服务 `/embed` 提供向量（`modules/pdf检索/api.py`）。
+- 实现：`reasonableness/web_search.py`（`WebSearcher` 抓取 + `EncyclopediaDictionary` 缓存）、`service._web_guidelines`；检索服务 `/embed` 提供向量（`app/modules/pdf检索/api.py`）。
 
 ## 触发与接口
 

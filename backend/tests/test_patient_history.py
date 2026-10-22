@@ -74,6 +74,10 @@ def test_history_returns_confirmed_prior_records_only(client, environment):
     assert draft_doc not in ids
     assert "糖尿病" in data["text"] and "高血压" in data["text"]
     assert current_id not in {item["encounter_id"] for item in data["items"]}
+    timeline = data["timeline"]
+    assert [item["document_id"] for item in timeline] == [older_doc, newer_doc]
+    assert [item["sequence"] for item in timeline] == [1, 2]
+    assert all(item["days_before_current"] is not None for item in timeline)
 
 
 def test_review_loads_confirmed_patient_history(client, environment):
@@ -87,3 +91,5 @@ def test_review_loads_confirmed_patient_history(client, environment):
     codes = {finding["code"] for finding in result["findings"]}
     assert "history_hypertension_unverified" in codes
     assert "history_unavailable" not in (result["degrade_reason"] or "")
+    assert result["history_timeline"] and result["history_timeline"][0]["sequence"] == 1
+    assert "高血压" in result["history_evidence"]["queries"]

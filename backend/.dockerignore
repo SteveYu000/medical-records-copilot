@@ -4,3 +4,7 @@ data
 __pycache__
 .pytest_cache
 tests
+
+# The guideline retrieval service is built separately from ./app/modules.
+app/modules/pdf检索
+app/modules/pdf分块
