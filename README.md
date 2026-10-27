@@ -40,12 +40,14 @@ Copy-Item backend/.env.example backend/.env
 Set-Location frontend
 npm ci
 Set-Location ..
-./scripts/start-dev.ps1
+./scripts/start-dev.ps1 -InstallDependencies
 ```
 
 访问 <http://127.0.0.1:5173>，手机端访问 `/mobile`。本地脚本自动迁移数据库并导入虚构演示数据；账号为 `doctor`、`other`、`admin`，初始密码均为 `demo-change-me`。
 
 重启使用 `./scripts/start-dev.ps1 -Restart`，停止使用 `./scripts/stop-dev.ps1 -Recover`。运行日志和开发数据位于被 Git 忽略的 `work/`。
+
+Windows 本地启动同时启用指南检索服务（8077），并将 `backend/.env` 的 `PDF_RETRIEVAL_URL` 同步到本地地址。首次使用 `-InstallDependencies` 会在 `work/rag-venv/` 安装独立检索依赖；也可设置 `RAG_PYTHON` 使用已安装依赖的解释器。缺少索引时自动从现有知识分块构建，首次可能下载 bge-m3 模型到 `work/huggingface/`（可用 `HF_HOME` 指定其他缓存），耗时较长。后续启动复用环境和索引。依赖缺失、索引构建失败或实际搜索失败会明确报错；启动成功前会执行一次检索验证。检索日志位于 `work/rag.stdout.log` 和 `work/rag.stderr.log`。
 
 macOS/Linux 可用 `python3 -m venv .venv`、`.venv/bin/python` 安装同一依赖，然后分别从 `backend/` 运行 `python -m alembic upgrade head`、`python -m app.cli seed-demo`、`python -m uvicorn app.main:app --port 8000`、`python -m app.cli worker`；从 `frontend/` 运行 `npm run dev`。
 

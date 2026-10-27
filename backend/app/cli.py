@@ -5,7 +5,7 @@ import argparse
 import getpass
 import time
 
-from sqlalchemy import select
+from sqlalchemy import inspect, select
 
 from app.core.config import get_settings
 from app.core.db import all_models, session_factory
@@ -21,6 +21,9 @@ def seed_demo():
     if get_settings().app_env == "production":
         raise SystemExit("生产环境禁止导入演示数据")
     with session_factory().begin() as db:
+        if inspect(db.get_bind()).has_table("dataset_cases"):
+            print("当前使用数据集模拟库，跳过默认演示数据导入。")
+            return
         for username, name, department, role in [
             ("doctor", "测试医生", "神经外科", "doctor"),
             ("other", "其他科室测试医生", "外科", "doctor"),

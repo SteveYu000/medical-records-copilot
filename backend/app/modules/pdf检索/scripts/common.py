@@ -212,9 +212,12 @@ class BGEM3Encoder:
         else:
             try:
                 local_path = snapshot_download(self.model_id, local_files_only=True)
+                cached = Path(local_path)
+                if not (list(cached.glob("*.safetensors")) or list(cached.glob("pytorch_model*.bin"))):
+                    raise FileNotFoundError("模型权重缓存未下载完成")
             except Exception:
                 os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
-                local_path = snapshot_download(self.model_id)
+                local_path = snapshot_download(self.model_id, ignore_patterns=["onnx/*", "imgs/*"])
         self._tokenizer = AutoTokenizer.from_pretrained(local_path, local_files_only=True)
         self._model = AutoModel.from_pretrained(local_path, local_files_only=True)
         if self.quantize:
