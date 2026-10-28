@@ -7,7 +7,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 import { ref } from 'vue'
 import Icon from '../../workstation/Icon.vue'
 import PaperEditor from '../../workstation/PaperEditor.vue'
-import type { Encounter, Round } from '../../api'
+import type { Encounter, Round, ReasonablenessRun } from '../../api'
 import type { ClinicalDocument, DocumentConfirmation } from '../../completion/types'
 import type { DocumentStatus } from '../../app/types'
 import { calculateAge, formatDate } from '../../utils/format'
@@ -26,12 +26,15 @@ const props = defineProps<{
   canDecrease: boolean
   canIncrease: boolean
   message: string
+  review?: ReasonablenessRun | null
+  activeFindingIds?: string[]
 }>()
 const emit = defineEmits<{
   fontAdjust: [direction: number]
   dirty: [value: boolean]
   busy: [value: boolean]
   saved: [document: ClinicalDocument]
+  findingFocus: [ids: string[]]
 }>()
 
 const centerEditor = ref<InstanceType<typeof PaperEditor>>()
@@ -39,8 +42,9 @@ const centerEditor = ref<InstanceType<typeof PaperEditor>>()
 async function save() {
   await centerEditor.value?.save()
 }
+function focusFinding(id: string) { return centerEditor.value?.focusFinding(id) ?? false }
 
-defineExpose({ save })
+defineExpose({ save, focusFinding })
 </script>
 
 <template>
@@ -78,6 +82,7 @@ defineExpose({ save })
           <template v-else-if="props.document">
             <PaperEditor :key="props.document.id + '/' + props.document.revision" ref="centerEditor"
               :document="props.document" :title="props.title" :editable="props.editable" :readonly="props.readonly"
+              :review="props.review" :active-finding-ids="props.activeFindingIds" @finding-focus="emit('findingFocus', $event)"
               @dirty="emit('dirty', $event)" @busy="emit('busy', $event)" @saved="emit('saved', $event)" />
           </template>
           <template v-else>

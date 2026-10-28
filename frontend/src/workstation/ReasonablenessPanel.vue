@@ -10,14 +10,16 @@ import {
   getReasonablenessRecall, runReasonableness,
   type EvidenceGraphEdge, type EvidenceGraphNode,
   type ExamComparisonItem, type ExamQuestion,
-  type ReasonablenessFinding, type ReasonablenessGuideline, type ReasonablenessRun,
+  type ReasonablenessFinding, type ReasonablenessRun,
   type RecallChain,
 } from '../api'
 import type { ClinicalDocument } from '../completion/types'
 import RecallChainGraph from './RecallChainGraph.vue'
+import { factorLabels, findingEvidence, reviewAnchors, reviewCardId, severityLabels, sortFindings } from '../review/annotations'
 
-const props = defineProps<{ documentId?: string; document?: ClinicalDocument | null }>()
-const emit = defineEmits<{ busy: [value: boolean] }>()
+const props = defineProps<{ documentId?: string; document?: ClinicalDocument | null; activeFindingIds?: string[];
+  canLocateFindings?: boolean }>()
+const emit = defineEmits<{ busy: [value: boolean]; reviewChanged: [run: ReasonablenessRun | null]; locateFinding: [id: string] }>()
 const run = ref<ReasonablenessRun | null>(null)
 const busy = ref(false)
 const error = ref('')
@@ -27,12 +29,8 @@ const recallBusy = ref(false)
 const recallError = ref('')
 let requestVersion = 0
 watch(busy, value => emit('busy', value), { flush: 'sync' })
-onUnmounted(() => { requestVersion++; emit('busy', false) })
-
-const factorLabels: Record<string, string> = {
-  timeline: '时间线', completeness: '完整性', triad_consistency: '诊断-查体-影像一致',
-  history_consistency: '既往-本次一致', fact_support: '事实支持率', norm_conformance: '规范符合度',
-}
+onUnmounted(() => { requestVersion++; emit('busy', false); emit('reviewChanged', null) })
+watch(run, value => emit('reviewChanged', value), { immediate: true })
 const severityLabel: Record<string, string> = { red: '红色·法律风险强提醒', yellow: '黄色·完整性警告', green: '绿色·规范性提示' }
 const degradeLabels: Record<string, string> = {
   model_unavailable: '规则模式（未接文本模型）', history_unavailable: '无既往病历（仅按本次）',
@@ -56,15 +54,6 @@ const selectionLabel = computed(() => {
   if (meta.mode === 'rrf_fallback') return `RRF 回退${meta.error ? '（' + meta.error + '）' : ''}`
   return meta.enabled ? 'RRF（模型不可用）' : 'RRF（未启用语义选择）'
 })
-function similarityText(item: ReasonablenessGuideline) {
-  if (item.source === 'web_search' && (item.similarity_type === 'unavailable' || item.low_confidence)) return '未计算向量'
-  return Math.round(((item.similarity ?? item.relevance) ?? 0) * 100) + '%'
-}
-function similarityType(item: ReasonablenessGuideline) {
-  if (item.similarity_type === 'cosine_embedding') return '余弦相似度'
-  if (item.similarity_type === 'rrf_rank_fusion') return 'RRF 融合相关度'
-  return '相似度不可用'
-}
 const expanded = ref<Set<string>>(new Set())
 const graph = computed(() => run.value?.evidence_graph ?? null)
 const nodeMap = computed(() => new Map((graph.value?.nodes ?? []).map(node => [node.id, node])))
@@ -134,10 +123,11 @@ async function load() {
   try {
     const result = await getReasonableness(props.documentId)
     if (version !== requestVersion) return
-    run.value = result
+    const stale = result && props.document && result.state_version !== props.document.revision
+    run.value = stale ? null : result
     recall.value = null
     recallError.value = ''
-    info.value = run.value ? '上次审查 · ' + new Date(run.value.scored_at * 1000).toLocaleString('zh-CN') : '尚未审查，可运行一次。'
+    info.value = stale ? '正文已更新，请重新审查。' : run.value ? '上次审查 · ' + new Date(run.value.scored_at * 1000).toLocaleString('zh-CN') : '尚未审查，可运行一次。'
   } catch (caught) { if (version === requestVersion) error.value = (caught as Error).message }
   finally { if (version === requestVersion) busy.value = false }
 }
@@ -145,7 +135,7 @@ async function load() {
 async function execute() {
   if (!props.documentId) return false
   const version = ++requestVersion
-  busy.value = true; error.value = ''; info.value = ''
+  busy.value = true; error.value = ''; info.value = ''; run.value = null
   try {
     const result = await runReasonableness(props.documentId)
     if (version !== requestVersion) return false
@@ -230,43 +220,31 @@ async function saveSupplement(question: ExamQuestion) {
   await decideQuestion(question, 'supplemented', note)
 }
 
-function escapeHtml(value: string) {
-  return (value ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string))
+const findings = computed(() => sortFindings(run.value?.findings ?? []))
+const anchors = computed(() => props.document ? reviewAnchors(props.document, run.value) : [])
+const cardElements = new Map<string, HTMLElement>()
+function registerCard(id: string, element: unknown) {
+  if (element instanceof HTMLElement) cardElements.set(id, element)
+  else cardElements.delete(id)
 }
-// 仅「高度错误嫌疑」的红色提示：取其 evidence 引用片段，在正文里标记为红色。
-const redFragments = computed(() => {
-  const out = new Set<string>()
-  for (const finding of run.value?.findings ?? []) {
-    if (finding.severity !== 'red') continue
-    for (const item of (finding.evidence ?? []) as Array<{ quote?: string }>) {
-      if (item?.quote) out.add(item.quote)
-    }
-  }
-  return Array.from(out).sort((a, b) => b.length - a.length)
-})
-function highlightDocument(text: string) {
-  let html = escapeHtml(text || '')
-  const reds = redFragments.value
-  for (const fragment of reds) {
-    const esc = escapeHtml(fragment)
-    html = html.split(esc).join('<mark class="red-hit">' + esc + '</mark>')
-  }
-  const terms = Array.from(new Set((run.value?.terms ?? []).filter(t => !t.negated).map(t => t.std_term).filter(Boolean)))
-    .filter(term => !reds.includes(term))
-  terms.sort((a, b) => b.length - a.length)
-  for (const term of terms) {
-    const fragment = escapeHtml(term)
-    html = html.split(fragment).join('<mark class="term-hit">' + fragment + '</mark>')
-  }
-  return html
+function focusFinding(id: string) {
+  cardElements.get(id)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
 }
-function highlightGuideline(item: ReasonablenessGuideline) {
-  let html = escapeHtml(item.parent_content || '')
-  for (const raw of item.matched_child_texts ?? []) {
-    const fragment = escapeHtml((raw || '').trim())
-    if (fragment) html = html.split(fragment).join('<mark class="rag-hit">' + fragment + '</mark>')
-  }
-  return html
+function locateFromCard(item: ReasonablenessFinding, event: MouseEvent) {
+  if (!props.canLocateFindings || (event.target instanceof Element && event.target.closest('button, a, input, textarea, select, summary'))) return
+  const selection = window.getSelection()
+  if (selection && !selection.isCollapsed && event.currentTarget instanceof Element && event.currentTarget.contains(selection.anchorNode)) return
+  emit('locateFinding', item.id)
+}
+function findingLocation(item: ReasonablenessFinding) {
+  const ids = new Set(anchors.value.filter(a => a.finding.id === item.id && a.sectionId).map(a => a.sectionId))
+  return props.document?.sections.filter(s => ids.has(s.id)).map(s => s.title).join('、')
+    || (ids.has('pending_note') ? '未处理事项' : '全文提示')
+}
+function evidenceFor(item: ReasonablenessFinding) { return run.value ? findingEvidence(item, run.value) : [] }
+function evidenceSource(item: ReasonablenessFinding) {
+  const sources = [...new Set(evidenceFor(item).map(e => e.label))]
+  return [...(sources.length ? sources : ['本次病历']), item.source === 'retrieval_rule' ? '检索规则核对' : '规则核对'].join(' · ')
 }
 
 watch(() => props.documentId, () => {
@@ -275,45 +253,60 @@ watch(() => props.documentId, () => {
   void load()
 })
 onMounted(() => { if (props.documentId) void load() })
-defineExpose({ execute })
+defineExpose({ execute, focusFinding })
 </script>
 
 <template>
   <div class="reason-panel">
-    <!-- 高亮信息：置顶展开 -->
-    <section class="reason-highlight">
-      <div class="section-heading"><h3>高亮信息</h3>
-        <span v-if="run" class="badge" :class="run.grade === '存疑' ? 'badge-amber' : 'badge-mint'">{{ run.grade }} · {{ run.total_score }}</span></div>
-      <p v-if="run && run.terms.length" class="reason-terms">病名：
-        <span v-for="t in run.terms" :key="t.id" class="reason-chip" :class="t.negated ? 'negated' : ''">{{ t.std_term }}</span></p>
-      <div v-if="run && document" class="reason-preview">
-        <div v-for="part in document.sections" :key="part.id"><strong>{{ part.title }}：</strong>
-          <span v-html="highlightDocument(part.text)"></span></div>
-      </div>
-      <div v-if="run && run.guidelines.length" class="reason-guidelines-open">
-        <div v-for="g in run.guidelines" :key="g.id" class="reason-guideline">
-          <div class="reason-guideline-head">
-            <span class="badge badge-blue">{{ g.source_label || (g.source === 'web_search' ? '网络检索' : '本地知识库检索') }}</span>
-            <span class="badge badge-blue">{{ g.similarity_label || g.relevance_label }} · {{ similarityText(g) }}</span>
-            <span class="badge badge-neutral">{{ similarityType(g) }} · 阈值 {{ g.similarity_threshold ?? (g.source === 'web_search' ? webThreshold : kbThreshold) }}</span>
-            <span class="badge badge-neutral">{{ g.heading_path || g.doc_id || '指南' }}</span>
-            <span class="badge badge-neutral">命中子块 {{ g.matched_child_ids.length }} 段（标红）</span></div>
-          <p v-if="run?.selection?.reasons?.[g.parent_chunk_id]" class="muted">
-            选择理由：{{ run.selection.reasons[g.parent_chunk_id] }}</p>
-          <p class="muted" v-html="highlightGuideline(g)"></p>
-        </div>
-      </div>
-      <p v-if="run && (run.no_evidence || !run.guidelines.length)" class="reason-noev">未检索到达到相似度阈值的指南依据 —— 本项回答「不知道」（不臆断）。</p>
-      <p v-if="!run" class="muted">运行「审查病历」后在此展开高亮信息。</p>
-    </section>
-
     <!-- 审查结论 -->
     <section class="reason-result">
-      <div class="section-heading"><h3>审查病历</h3>
+      <div class="section-heading"><h3>病历审查</h3>
         <button class="text-button" :disabled="busy || !documentId" @click="execute">{{ busy ? '审查中…' : (run ? '重新审查' : '运行审查') }}</button></div>
+      <div v-if="run" class="review-summary"><strong>{{ run.total_score }}<small>分 · {{ run.grade }}</small></strong>
+        <div class="review-counts"><span v-for="severity in (['red', 'yellow', 'green'] as const)" :key="severity" :class="'count-' + severity">
+          {{ severityLabels[severity] }} {{ findings.filter(item => item.severity === severity).length }}</span></div></div>
       <p v-if="info" class="muted">{{ info }}</p>
       <p v-if="error" class="reason-error" role="alert">{{ error }}</p>
       <p v-if="run?.degraded" class="reason-degrade">降级：{{ (run.degrade_reason || '').split(',').filter(Boolean).map(c => degradeLabels[c] || c).join('、') }}</p>
+      <p v-if="findings.length" class="review-link-hint">悬停正文底纹查看卡片，点击卡片定位正文。缺失项标在章节标题，无法定位的项目列为全文提示。</p>
+      <p v-if="run && !findings.length" class="review-empty">本次审查未发现明显问题。</p>
+      <p v-if="run && (run.no_evidence || !run.guidelines.length)" class="muted">本次未关联可用的指南依据，请核对规则提示。</p>
+    </section>
+
+    <section class="reason-findings" aria-label="分级审查卡片">
+      <article v-for="(item, index) in findings" :id="reviewCardId(item.id)" :key="item.id"
+        :ref="element => registerCard(item.id, element)" class="review-card" :data-finding-id="item.id"
+        :class="['sev-' + item.severity, { 'is-active': activeFindingIds?.includes(item.id), handled: item.review_status !== 'open', 'is-locatable': canLocateFindings }]"
+        @click="locateFromCard(item, $event)">
+        <div class="review-card-meta"><strong>{{ String(index + 1).padStart(2, '0') }} · {{ severityLabels[item.severity] }}</strong>
+          <span>{{ factorLabels[item.factor] || item.factor }}</span>
+          <button type="button" class="review-card-locate" :disabled="!canLocateFindings" :aria-label="'定位正文：' + item.message"
+            aria-controls="medical-paper"
+            :title="canLocateFindings ? '定位病历正文的对应标记' : '退出正文编辑或确认版预览后可定位'"
+            @click.stop="emit('locateFinding', item.id)">定位正文 <span aria-hidden="true">↗</span></button></div>
+        <h4 class="review-card-conclusion">{{ item.message }}</h4>
+        <p v-if="item.suggestion" class="review-card-suggestion"><b>建议</b>{{ item.suggestion }}</p>
+        <div class="review-card-source"><b>证据来源</b><span>{{ evidenceSource(item) }}</span></div>
+        <p class="review-card-location">对应位置：{{ findingLocation(item) }}</p>
+        <div v-for="(evidence, evidenceIndex) in evidenceFor(item)" :key="evidenceIndex" class="review-evidence">
+          <div>{{ evidence.label }}<template v-if="evidence.reference"> · {{ evidence.reference }}</template>
+            <a v-if="evidence.url" :href="evidence.url" target="_blank" rel="noopener noreferrer">查看来源</a></div>
+          <blockquote v-if="evidence.quote">{{ evidence.quote }}</blockquote>
+        </div>
+        <p v-if="!evidenceFor(item).length" class="review-evidence-empty">按当前病历章节、字段或事实状态核对，未附具体引文。</p>
+        <div class="review-card-actions">
+          <template v-if="item.review_status === 'open'">
+            <button class="text-button" @click="decide(item, 'acknowledged')">已知情</button>
+            <button class="text-button" @click="decide(item, 'not_applicable')">不适用</button>
+          </template>
+          <template v-else><span>{{ item.review_status === 'acknowledged' ? '已知情' : '不适用' }}</span>
+            <button class="text-button" @click="decide(item, 'open')">重新打开</button></template>
+        </div>
+      </article>
+    </section>
+
+    <details v-if="run" class="reason-supporting">
+      <summary>查体、既往与审查过程</summary>
       <div v-if="run" class="reason-provenance">
         <p><strong>数据来源</strong>：审查发现 {{ run.findings.length }} 条
           （硬编码规则 {{ ruleCount }}<template v-if="gateCount">，检索阈值规则 {{ gateCount }}</template>）；
@@ -329,7 +322,7 @@ defineExpose({ execute })
           <span class="reason-factor-score">{{ f.score }}</span>
         </div>
       </div>
-    </section>
+
 
     <!-- 关键查体对照 -->
     <section v-if="exam && exam.items.length" class="exam-compare">
@@ -411,24 +404,6 @@ defineExpose({ execute })
         既往召回失败：{{ run.history_evidence.error }}</p>
     </section>
 
-    <!-- 分级提示 -->
-    <section class="reason-findings">
-      <article v-for="item in run?.findings ?? []" :key="item.id" class="reason-finding" :class="'sev-' + item.severity">
-        <div class="reason-finding-head"><span class="badge" :class="item.severity === 'red' ? 'badge-amber' : item.severity === 'yellow' ? 'badge-neutral' : 'badge-mint'">{{ severityLabel[item.severity] }}</span>
-          <span class="badge badge-neutral">{{ factorLabels[item.factor] || item.factor }}</span>
-          <span class="badge badge-neutral">{{ item.source_label || '硬编码规则' }}</span>
-          <span class="badge badge-neutral">{{ item.code }}</span></div>
-        <p class="reason-finding-msg">{{ item.message }}</p>
-        <p v-if="item.suggestion" class="reason-finding-sug">建议：{{ item.suggestion }}</p>
-        <div v-if="item.review_status === 'open'" class="reason-finding-actions">
-          <button class="text-button" @click="decide(item, 'acknowledged')">已知情</button>
-          <button class="text-button" @click="decide(item, 'not_applicable')">不适用</button>
-        </div>
-        <p v-else class="muted">已处理：{{ item.review_status === 'acknowledged' ? '已知情' : '不适用' }}</p>
-      </article>
-      <p v-if="run && !run.findings.length" class="muted">未发现明显问题。</p>
-    </section>
-
     <!-- 证据链逻辑图 -->
     <section class="reason-graph">
       <div class="section-heading"><h3>证据链 · 逻辑图</h3>
@@ -470,13 +445,54 @@ defineExpose({ execute })
       <RecallChainGraph v-if="recall" :chain="recall" />
       <p v-else class="muted">运行审查后查询召回链路：病名 → 查询 → 命中子块 → 父块。</p>
     </section>
+    </details>
   </div>
 </template>
 
 <style scoped>
 .reason-panel { display: flex; flex-direction: column; gap: 12px; padding: 10px 12px; }
-.reason-highlight { border: 1px solid var(--line, #e3e3e3); border-radius: 8px; padding: 8px 10px; background: #fffdf7; }
 .reason-result { border: 1px solid var(--line, #e3e3e3); border-radius: 8px; padding: 8px 10px; }
+.reason-result > .muted { font-size: 12px; margin: 6px 0; }
+.review-summary { display: flex; align-items: center; gap: 12px; margin: 12px 0 6px; }
+.review-summary > strong { font-size: 28px; color: #29475f; line-height: 1.2; white-space: nowrap; }
+.review-summary small { margin-left: 5px; font-size: 12px; font-weight: 400; color: #65758a; }
+.review-counts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; margin-left: auto; font-size: 11px; }
+.review-counts span { padding: 3px 6px; border-radius: 5px; white-space: nowrap; }
+.count-red { background: #fce8e5; color: #9f3c33; }
+.count-yellow { background: #fff4d3; color: #82601d; }
+.count-green { background: #e8f4eb; color: #2e6c43; }
+.review-link-hint { margin: 10px 0 2px; font-size: 12px; line-height: 1.7; color: #65758a; }
+.review-empty { color: #2e6c43; font-size: 13px; }
+.review-card { border: 1px solid var(--review-border); border-left: 4px solid var(--review-accent); background: var(--review-bg);
+  border-radius: 9px; padding: 12px; color: #28394d; scroll-margin-block: 12px; transition: box-shadow .15s; }
+.review-card.sev-red { --review-bg: #fff1ef; --review-border: #eccac4; --review-accent: #ba5b4e; --review-ink: #953d34; }
+.review-card.sev-yellow { --review-bg: #fff9e9; --review-border: #ebdcb2; --review-accent: #b28b2f; --review-ink: #80601f; }
+.review-card.sev-green { --review-bg: #eff8f1; --review-border: #cce2d2; --review-accent: #559568; --review-ink: #326b45; }
+.review-card.is-active { outline: 2px solid #536f91; outline-offset: 2px; box-shadow: 0 3px 12px #243b5314; }
+.review-card.is-locatable { cursor: pointer; }
+.review-card-meta { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 11px; color: var(--review-ink); }
+.review-card-meta > strong { font-size: 12px; }
+.review-card-locate { margin-left: auto; padding: 0; border: 0; background: transparent; color: var(--review-ink); font: inherit; white-space: nowrap; cursor: pointer; }
+.review-card-locate:hover { text-decoration: underline; }
+.review-card-locate:disabled { color: #89939f; cursor: default; text-decoration: none; }
+.review-card-locate:focus-visible { outline: 2px solid #536f91; outline-offset: 3px; border-radius: 2px; }
+.review-card-conclusion { margin: 9px 0; font-size: 14px; font-weight: 600; line-height: 1.65; }
+.review-card-suggestion { margin: 0 0 10px; font-size: 12px; line-height: 1.7; }
+.review-card-suggestion b { color: var(--review-ink); margin-right: 8px; }
+.review-card-source { display: flex; gap: 8px; font-size: 12px; line-height: 1.6; border-top: 1px solid var(--review-border); padding-top: 9px; }
+.review-card-source > b { white-space: nowrap; font-weight: 500; color: var(--review-ink); }
+.review-card-location { margin: 5px 0; font-size: 11px; color: #65758a; }
+.review-evidence { margin-top: 8px; font-size: 12px; line-height: 1.7; }
+.review-evidence > div { color: #65758a; }
+.review-evidence a { margin-left: 6px; color: #365c88; text-decoration: underline; }
+.review-evidence blockquote { margin: 4px 0 0; padding: 7px 9px; background: #ffffffa6; border-radius: 5px;
+  border-left: 2px solid var(--review-border); white-space: pre-wrap; max-height: 136px; overflow: auto; }
+.review-evidence-empty { margin: 5px 0; color: #65758a; font-size: 12px; line-height: 1.7; }
+.review-card-actions { display: flex; gap: 8px; align-items: center; margin-top: 10px; font-size: 12px; color: var(--review-ink); }
+.review-card-actions .text-button { border: 1px solid var(--review-border); border-radius: 5px; padding: 4px 9px; background: #ffffff8c; color: inherit; }
+.reason-supporting { font-size: 13px; }
+.reason-supporting > summary { cursor: pointer; padding: 10px; border: 1px solid var(--line, #e3e3e3); border-radius: 7px; color: #52677e; }
+.reason-supporting > section { margin-top: 10px; }
 .reason-error { color: #c0392b; }
 .reason-degrade { color: #8a6d3b; background: #fcf8e3; border-radius: 6px; padding: 6px 8px; font-size: 12px; }
 .reason-provenance { margin: 8px 0; padding: 8px 10px; border-radius: 6px; background: #f5f8ff; font-size: 12px; line-height: 1.6; }
@@ -516,20 +532,7 @@ defineExpose({ execute })
 .reason-bar .high { background: #2ecc71; } .reason-bar .mid { background: #f1c40f; } .reason-bar .low { background: #e74c3c; }
 .reason-factor-score { text-align: right; color: #6b7480; }
 .reason-findings { display: flex; flex-direction: column; gap: 8px; }
-.reason-finding { border: 1px solid var(--line, #e3e3e3); border-left: 3px solid #95a5a6; border-radius: 6px; padding: 8px 10px; }
-.reason-finding.sev-red { border-left-color: #e74c3c; } .reason-finding.sev-yellow { border-left-color: #f1c40f; } .reason-finding.sev-green { border-left-color: #2ecc71; }
-.reason-finding-head { display: flex; gap: 6px; margin-bottom: 4px; flex-wrap: wrap; }
-.reason-finding-msg { margin: 0 0 4px; line-height: 1.5; }
-.reason-finding-sug { margin: 0 0 4px; color: #2f6fed; font-size: 12px; }
-.reason-finding-actions { display: flex; gap: 10px; }
-.reason-preview { margin: 6px 0; line-height: 1.7; font-size: 13px; }
-.reason-guidelines-open { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
-.reason-guideline { border: 1px solid var(--line, #e3e3e3); border-radius: 6px; padding: 8px 10px; }
 .reason-guideline-head { display: flex; gap: 6px; margin-bottom: 4px; flex-wrap: wrap; }
-.reason-guideline p { margin: 0; line-height: 1.5; max-height: 220px; overflow: auto; }
-.reason-terms { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 13px; margin: 4px 0; }
-.reason-chip { background: #eef3ff; color: #2f6fed; border-radius: 10px; padding: 1px 8px; font-size: 12px; }
-.reason-chip.negated { background: #f2f2f2; color: #8a8f98; text-decoration: line-through; }
 .exam-compare { border: 1px solid var(--line, #e3e3e3); border-radius: 8px; padding: 8px 10px; }
 .exam-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .exam-table th, .exam-table td { text-align: left; padding: 5px 6px; border-bottom: 1px solid #eef1f5; vertical-align: top; }
@@ -548,8 +551,4 @@ defineExpose({ execute })
 .exam-actions { display: flex; gap: 10px; }
 .exam-supplement { margin-top: 6px; }
 .exam-supplement textarea { width: 100%; box-sizing: border-box; margin-bottom: 4px; }
-/* 病名/RAG 命中为「信息性」高亮（非错误）；仅 red-hit 代表高度错误嫌疑 */
-:deep(.term-hit) { background: #e8f0ff; color: #1c43c6; border-radius: 3px; padding: 0 2px; }
-:deep(.rag-hit) { background: #fff4d6; color: #8a6d3b; border-radius: 3px; padding: 0 2px; }
-:deep(.red-hit) { background: #ffe3e3; color: #c0392b; font-weight: 600; border-radius: 3px; padding: 0 2px; }
 </style>

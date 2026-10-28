@@ -10,7 +10,7 @@ import NormalizationReview from '../../workstation/NormalizationReview.vue'
 import ReasonablenessPanel from '../../workstation/ReasonablenessPanel.vue'
 import RoundWorkbench from '../../workstation/RoundWorkbench.vue'
 import type { Workspace } from '../../workstation/useWorkspace'
-import type { Encounter, Round, User } from '../../api'
+import type { Encounter, Round, User, ReasonablenessRun } from '../../api'
 import type { ClinicalDocument, DocumentConfirmation } from '../../completion/types'
 import type { DockTab, EditMode, LayoutPreset } from '../../app/types'
 import { calculateAge, formatDate } from '../../utils/format'
@@ -34,6 +34,8 @@ const props = defineProps<{
   layoutPresets: LayoutPreset[]
   activeLayout: string
   effectiveDockWidth: number
+  activeFindingIds?: string[]
+  canLocateFindings?: boolean
 }>()
 const dockTab = defineModel<DockTab>('dockTab', { required: true })
 const emit = defineEmits<{
@@ -50,6 +52,8 @@ const emit = defineEmits<{
   openDocument: [document: ClinicalDocument]
   reviewBusy: [value: boolean]
   finishEditing: []
+  reviewChanged: [run: ReasonablenessRun | null]
+  locateFinding: [id: string]
 }>()
 
 const workbench = ref<InstanceType<typeof RoundWorkbench>>()
@@ -72,8 +76,9 @@ function openVersions() {
 function printCurrent() {
   workbench.value?.printCurrent()
 }
+function focusReviewFinding(id: string) { reviewPanel.value?.focusFinding(id) }
 
-defineExpose({ save, generateDocument, executeReview, openVersions, printCurrent })
+defineExpose({ save, generateDocument, executeReview, openVersions, printCurrent, focusReviewFinding })
 </script>
 
 <template>
@@ -142,6 +147,8 @@ defineExpose({ save, generateDocument, executeReview, openVersions, printCurrent
           :report="props.readerDocument.generation.normalization" :warnings="props.readerDocument.generation.warnings" />
         <ReasonablenessPanel :key="(props.readerDocument?.id ?? 'none') + '/' + (props.readerDocument?.revision ?? '')"
           ref="reviewPanel" :document-id="props.readerDocument?.id" :document="props.readerDocument"
+          :active-finding-ids="props.activeFindingIds" @review-changed="emit('reviewChanged', $event)"
+          :can-locate-findings="props.canLocateFindings" @locate-finding="emit('locateFinding', $event)"
           @busy="emit('reviewBusy', $event)" />
       </div>
       <div class="work-footer"><div>

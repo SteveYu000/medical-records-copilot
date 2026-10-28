@@ -8,9 +8,18 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { api, json } from '../api'
 import DocumentEditor from './DocumentEditor.vue'
 import type { ClinicalDocument, SectionId } from '../completion/types'
+import type { ReasonablenessRun } from '../api'
+import { factorLabels, reviewAnchors } from '../review/annotations'
+import ReviewMark from '../review/ReviewMark.vue'
+import ReviewText from '../review/ReviewText.vue'
 
-const props = defineProps<{ document: ClinicalDocument; title: string; editable: boolean; readonly?: boolean }>()
-const emit = defineEmits<{ saved: [doc: ClinicalDocument]; dirty: [value: boolean]; busy: [value: boolean] }>()
+const props = defineProps<{ document: ClinicalDocument; title: string; editable: boolean; readonly?: boolean;
+  review?: ReasonablenessRun | null; activeFindingIds?: string[] }>()
+const emit = defineEmits<{ saved: [doc: ClinicalDocument]; dirty: [value: boolean]; busy: [value: boolean]; findingFocus: [ids: string[]] }>()
+const anchors = computed(() => reviewAnchors(props.document, props.review))
+const sectionAnchors = (id: string) => anchors.value.filter(a => a.sectionId === id)
+const headingFindings = (id: string) => sectionAnchors(id).filter(a => a.kind === 'section').map(a => a.finding)
+const globalFindings = computed(() => anchors.value.filter(a => a.kind === 'document').map(a => a.finding))
 
 const busy = ref(false)
 const error = ref('')
@@ -18,7 +27,17 @@ const note = ref('')
 const draftDocument = ref<ClinicalDocument>(copyDocument(props.document))
 const editorEpoch = ref(0)
 const editors = new Map<SectionId, InstanceType<typeof DocumentEditor>>()
+const paperElement = ref<HTMLElement>()
 const date = (value: number) => new Date(value * 1000).toLocaleString('zh-CN')
+
+function focusFinding(id: string) {
+  const target = Array.from(paperElement.value?.querySelectorAll<HTMLElement>('[data-review-findings]') ?? [])
+    .find(element => element.dataset.reviewFindings?.split(' ').includes(id))
+  if (!target) return false
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: reducedMotion ? 'auto' : 'smooth' })
+  return true
+}
 
 function copyDocument(doc: ClinicalDocument): ClinicalDocument { return JSON.parse(JSON.stringify(doc)) }
 function cancelCompletions() { editors.forEach(editor => editor.cancel()) }
@@ -74,11 +93,11 @@ async function save() {
 }
 function saveFromButton() { void save().catch(() => {}) }
 
-defineExpose({ save })
+defineExpose({ save, focusFinding })
 </script>
 
 <template>
-  <div class="paper-editor">
+  <div ref="paperElement" class="paper-editor">
     <div class="course-heading"><strong>{{ date(document.updated_at ?? 0) }}</strong><b>{{ title }}</b></div>
     <template v-if="editable">
       <p class="paper-edit-hint muted">正文支持候选词和灰色续写：↑↓ 选择 · Enter 接受候选 · Tab 接受续写 · Esc 关闭 · Ctrl/Cmd+Z 撤销。</p>
@@ -104,8 +123,17 @@ defineExpose({ save })
     </template>
     <template v-else>
       <p v-if="document.generation && !document.confirmation" class="paper-draft-label">自动生成草稿 · {{ document.generation.fact_count }} 条来源事实 · 待医生核对</p>
-      <p v-for="part in document.sections" :key="part.id"><strong>{{ part.title }}：</strong>{{ part.text || '［本次未记录］' }}</p>
-      <div v-if="document.pending_note" class="paper-note">未处理事项：{{ document.pending_note }}</div>
+      <div v-if="globalFindings.length" class="paper-review-overview" aria-label="全文审查提示">
+        <span>全文提示</span><ReviewMark v-for="item in globalFindings" :key="item.id" :findings="[item]"
+          :active-ids="activeFindingIds" @activate="emit('findingFocus', $event)">{{ factorLabels[item.factor] || '审查提示' }}</ReviewMark>
+      </div>
+      <p v-for="part in document.sections" :key="part.id" :data-review-section="part.id"><strong>
+        <ReviewMark v-if="headingFindings(part.id).length" :findings="headingFindings(part.id)" :active-ids="activeFindingIds"
+          @activate="emit('findingFocus', $event)">{{ part.title }}：</ReviewMark><template v-else>{{ part.title }}：</template></strong><ReviewText
+          :text="part.text || '［本次未记录］'" :anchors="sectionAnchors(part.id)" :active-ids="activeFindingIds"
+          @activate="emit('findingFocus', $event)" /></p>
+      <div v-if="document.pending_note" class="paper-note">未处理事项：<ReviewText :text="document.pending_note"
+        :anchors="sectionAnchors('pending_note')" :active-ids="activeFindingIds" @activate="emit('findingFocus', $event)" /></div>
     </template>
   </div>
 </template>
@@ -124,7 +152,11 @@ defineExpose({ save })
 .paper-edit-section :deep(.completion-candidates) { font: 14px/1.6 var(--font); }
 .paper-edit-section :deep(.input-footnote), .paper-edit-section :deep(.inline-notice) { font: 12px/1.6 var(--font); }
 .paper-edit-error { color: #c0392b; }
+.paper-review-overview { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; font: 12px/1.7 var(--font); margin: 8px 0 16px; }
+.paper-review-overview > span { color: #6b7480; }
+.paper-review-overview :deep(mark) { padding: 2px 7px; }
 @media print {
+  .paper-review-overview { display: none; }
   .paper-edit-hint, .paper-edit-bar, .paper-edit-error,
   .paper-edit-section :deep(.completion-ghost), .paper-edit-section :deep(.completion-candidates),
   .paper-edit-section :deep(.completion-status), .paper-edit-section :deep(.inline-notice) { display: none !important; }

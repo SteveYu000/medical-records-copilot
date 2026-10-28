@@ -5,7 +5,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { api, json, type Encounter, type Round } from './api'
+import { api, json, type Encounter, type Round, type ReasonablenessRun } from './api'
 import type { ClinicalDocument, DocumentConfirmation } from './completion/types'
 import { useWorkspace } from './workstation/useWorkspace'
 import { useClinicalReader } from './composables/useClinicalReader'
@@ -37,6 +37,8 @@ const assistant = ref<InstanceType<typeof AssistantDock>>()
 const documentPane = ref<InstanceType<typeof DocumentPane>>()
 const editMode = ref<EditMode>('read')
 const reviewBusy = ref(false)
+const reviewRun = ref<ReasonablenessRun | null>(null)
+const activeFindingIds = ref<string[]>([])
 const centerDirty = ref(false)
 const centerBusy = ref(false)
 const workbenchDirty = ref(false)
@@ -60,6 +62,19 @@ const {
   type: readerType, document: readerDocument, preview,
   title: readerTitle, historyText, historyTime,
 } = reader
+const currentReview = computed(() => reviewRun.value?.document_id === readerDocument.value?.id
+  && reviewRun.value?.state_version === readerDocument.value?.revision ? reviewRun.value : null)
+watch([() => readerDocument.value?.id, () => readerDocument.value?.revision], () => {
+  reviewRun.value = null; activeFindingIds.value = []
+})
+async function focusReviewFindings(ids: string[]) {
+  const valid = ids.filter(id => currentReview.value?.findings.some(item => item.id === id))
+  if (!valid.length) return
+  activeFindingIds.value = valid
+  dockTab.value = 'review'; revealDock()
+  await nextTick()
+  if (activeFindingIds.value.join('|') === valid.join('|')) assistant.value?.focusReviewFinding(valid[0]!)
+}
 
 const workbenchReady = computed(() => Boolean(user.value && patient.value && currentRound.value))
 const contextLocked = computed(() => locked.value || authBusy.value || centerBusy.value || workbenchBusy.value)
@@ -69,6 +84,13 @@ const centerEditable = computed(() => {
   if (!document || !round || !user.value || document.confirmation || editMode.value !== 'edit') return false
   return document.round_id === round.id && round.status === 'open' && round.owner_id === user.value.id
 })
+const canLocateFindings = computed(() => Boolean(currentReview.value && !centerEditable.value && !preview.value))
+async function locateReviewFinding(id: string) {
+  if (!canLocateFindings.value || !currentReview.value?.findings.some(item => item.id === id)) return
+  activeFindingIds.value = [id]
+  await nextTick()
+  if (canLocateFindings.value && activeFindingIds.value[0] === id) documentPane.value?.focusFinding(id)
+}
 const readerStatus = computed<DocumentStatus>(() => {
   if (preview.value) return { tone: 'mint', label: '助手确认版 · 仅预览' }
   const document = readerDocument.value
@@ -327,6 +349,7 @@ onUnmounted(() => window.removeEventListener('keydown', saveShortcut))
           :title="readerTitle" :document="readerDocument" :preview="preview" :status="readerStatus" :meta="readerMeta"
           :editable="centerEditable" :readonly="documentReadonly" :font-size="fontSize" :can-decrease="canDecrease"
           :can-increase="canIncrease" :message="message"
+          :review="currentReview" :active-finding-ids="activeFindingIds" @finding-focus="focusReviewFindings"
           @font-adjust="adjustFont" @dirty="centerDirty = $event" @busy="centerBusy = $event" @saved="onCenterSaved" />
       </div>
     </div>
@@ -339,6 +362,8 @@ onUnmounted(() => window.removeEventListener('keydown', saveShortcut))
       :reader-document="readerDocument" :reader-type="readerType" :history-text="historyText"
       :history-time="historyTime" :edit-mode="editMode" :review-busy="reviewBusy"
       :layout-presets="layoutPresets" :active-layout="activeLayout" :effective-dock-width="effectiveDockWidth"
+      :active-finding-ids="activeFindingIds" @review-changed="reviewRun = $event"
+      :can-locate-findings="canLocateFindings" @locate-finding="locateReviewFinding"
       @toggle-context="toggleContext" @close="toggleDock" @choose-layout="chooseLayout"
       @select-round="perform(() => chooseRound($event))" @open-info="openInfo"
       @workbench-dirty="workbenchDirty = $event" @workbench-busy="workbenchBusy = $event"
