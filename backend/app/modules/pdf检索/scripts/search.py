@@ -19,7 +19,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from common import (  # noqa: E402
-    BGEM3Encoder,
+    SiliconFlowEmbedder,
+    SiliconFlowReranker,
     load_bm25_corpus,
     load_config,
     load_lexical,
@@ -60,42 +61,8 @@ def rrf_fuse(rank_lists: list[list[str]], k: int = 60) -> list[str]:
     return sorted(scores, key=lambda x: scores[x], reverse=True)
 
 
-class Reranker:
-    """可选交叉编码器重排（bge-reranker-v2-m3）。仅当 config.use_reranker=true 时使用。"""
-
-    def __init__(self, model_id: str):
-        import os
-
-        import torch
-        from huggingface_hub import snapshot_download
-        from transformers import AutoModelForSequenceClassification, AutoTokenizer
-
-        self._torch = torch
-        torch.set_num_threads(os.cpu_count() or 4)
-        if Path(model_id).is_dir():
-            local = model_id
-        else:
-            try:
-                local = snapshot_download(model_id, local_files_only=True)
-            except Exception:
-                os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
-                local = snapshot_download(model_id)
-        self._tok = AutoTokenizer.from_pretrained(local, local_files_only=True)
-        self._model = AutoModelForSequenceClassification.from_pretrained(local, local_files_only=True)
-        self._model.eval()
-
-    def score(self, query: str, docs: list[str]) -> list[float]:
-        out: list[float] = []
-        with self._torch.inference_mode():
-            for doc in docs:
-                enc = self._tok(query, doc, truncation=True, max_length=512, return_tensors="pt")
-                logits = self._model(**enc).logits.view(-1)
-                out.append(float(logits[0]))
-        return out
-
-
 class SearchResources:
-    """一次性加载并复用检索所需资源（避免每个请求重复加载模型）。"""
+    """一次性加载并复用检索所需资源（Chroma/BM25 本地，向量与重排走 API）。"""
 
     def __init__(self, cfg: dict, index_dir: Path):
         import chromadb
@@ -106,7 +73,12 @@ class SearchResources:
         self.collection = chromadb.PersistentClient(
             path=str(resolve_chroma_dir(index_dir))
         ).get_collection(cfg["chroma_collection"])
-        self.encoder = BGEM3Encoder(self.model_id, cfg["embedding_batch"], cfg["embedding_maxlen"])
+        self.encoder = SiliconFlowEmbedder(
+            self.model_id,
+            cfg["embedding_batch"],
+            cfg["embedding_maxlen"],
+            api_base=cfg.get("embedding_api_base"),
+        )
         self.bm25, self.bm25_ids = build_bm25(index_dir)
         self.parents = load_parents(index_dir)
         self.lexical = load_lexical(index_dir)
@@ -114,7 +86,10 @@ class SearchResources:
 
     def rerank(self, query: str, docs: list[str]) -> list[float]:
         if self._reranker is None:
-            self._reranker = Reranker(self.cfg["reranker_model_id"])
+            self._reranker = SiliconFlowReranker(
+                self.cfg["reranker_model_id"],
+                api_base=self.cfg.get("embedding_api_base"),
+            )
         return self._reranker.score(query, docs)
 
 

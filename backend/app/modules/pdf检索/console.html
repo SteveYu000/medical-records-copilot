@@ -94,22 +94,8 @@ SPDX-License-Identifier: AGPL-3.0-only
   </div>
 
   <div class="card">
-    <h2>领域微调</h2>
-    <div class="row">
-      <label>max_pairs</label><input type="number" id="ft_pairs" value="2000" style="width:90px">
-      <label>max_steps</label><input type="number" id="ft_steps" value="0" style="width:80px">
-      <label>batch</label><input type="number" id="ft_batch" value="8" style="width:70px">
-      <label><input type="checkbox" id="ft_activate"> 完成后激活</label>
-      <button class="primary" id="doFinetune">开始微调</button>
-      <span class="muted">从子块构造 (小节标题→正文) 对做对比学习，CPU 可跑；激活后需重建索引</span>
-    </div>
-    <div class="msg" id="ftMsg"></div>
-  </div>
-
-  <div class="card">
-    <h2>发布版本（热切换 / 回滚）</h2>
-    <div class="row"><button id="refreshReleases">刷新</button><span class="muted" id="activeRel"></span></div>
-    <div id="releases" style="margin-top:8px"></div>
+    <h2>API 嵌入模式</h2>
+    <div class="muted">稠密向量与可选重排由硅基流动（默认 BAAI/bge-m3）提供；本地微调与发布版本已在 end-api 关闭。</div>
   </div>
 </main>
 
@@ -189,7 +175,7 @@ async function doSearch(){
 async function doIngest(){
   const msg=$('ingestMsg'); const f=$('mdfile').files[0];
   if(!f){ msg.className='msg warn'; msg.textContent='请先选择一个 .md 文件'; return; }
-  msg.className='msg'; msg.textContent='入库中…（首次可能需加载模型）';
+  msg.className='msg'; msg.textContent='入库中…（调用硅基流动向量 API）';
   const fd=new FormData(); fd.append('file', f);
   try{
     const {data,dt}=await req('POST','/ingest', fd, true);
@@ -199,74 +185,13 @@ async function doIngest(){
   }catch(e){ msg.className='msg err'; msg.textContent='入库失败：'+e.message; }
 }
 
-async function doFinetune(){
-  const msg=$('ftMsg');
-  const body={ max_pairs:parseInt($('ft_pairs').value||'2000',10), max_steps:parseInt($('ft_steps').value||'0',10),
-               batch_size:parseInt($('ft_batch').value||'8',10), activate:$('ft_activate').checked };
-  msg.className='msg'; msg.textContent='已提交，启动中…';
-  try{
-    const {data}=await req('POST','/finetune', body);
-    msg.textContent=`任务已提交：${data.job_id}（后台运行）`;
-    pollJob(data.job_id);
-  }catch(e){ msg.className='msg err'; msg.textContent='提交失败：'+e.message; }
-}
-
-async function pollJob(id){
-  const msg=$('ftMsg');
-  try{
-    const {data}=await req('GET','/finetune/'+id);
-    if(data.status==='queued'||data.status==='running'){
-      msg.className='msg'; msg.textContent=`微调 ${data.status}…（${id}）`;
-      setTimeout(()=>pollJob(id), 4000);
-    } else if(data.status==='completed'){
-      msg.className='msg ok';
-      msg.textContent=`微调完成：${data.version} · metrics=${JSON.stringify(data.metrics||{})}`;
-      refreshReleases();
-    } else {
-      msg.className='msg err'; msg.textContent='微调失败：'+(data.error||'未知错误');
-    }
-  }catch(e){ msg.className='msg err'; msg.textContent='查询任务失败：'+e.message; }
-}
-
-async function refreshReleases(){
-  const box=$('releases');
-  try{
-    const {data}=await req('GET','/releases');
-    $('activeRel').textContent = '当前生效：'+(data.active||'基座模型');
-    const rows = Object.entries(data.releases||{});
-    if(!rows.length){ box.innerHTML='<div class="muted">暂无发布版本</div>'; return; }
-    box.innerHTML = `<table><thead><tr><th>版本</th><th>状态</th><th>指标</th><th>模型目录</th><th></th></tr></thead><tbody>`+
-      rows.map(([v,e])=>`<tr>
-        <td>${esc(v)}</td>
-        <td>${esc(e.status||'')}${e.needs_reindex?' <span class="pill">待重建</span>':''}</td>
-        <td class="muted">${esc(JSON.stringify(e.metrics||{}))}</td>
-        <td class="muted" style="max-width:320px;word-break:break-all">${esc(e.model_dir||'')}</td>
-        <td><button data-act="${esc(v)}">激活</button></td>
-      </tr>`).join('')+`</tbody></table>`;
-    box.querySelectorAll('button[data-act]').forEach(b=>{
-      b.onclick = () => activate(b.dataset.act);
-    });
-  }catch(e){ box.innerHTML=`<div class="msg err">读取发布失败：${esc(e.message)}</div>`; }
-}
-
-async function activate(v){
-  if(!confirm('激活 '+v+' 后需重建索引（build_index.py）才会生效，继续？')) return;
-  try{
-    await req('POST','/releases/'+encodeURIComponent(v)+'/activate');
-    alert('已激活 '+v+'。请运行 build_index.py 重建索引后再检索。');
-    refreshReleases();
-  }catch(e){ alert('激活失败：'+e.message); }
-}
-
 $('ping').onclick=ping;
 $('doSearch').onclick=doSearch;
 $('q').addEventListener('keydown', e=>{ if(e.key==='Enter') doSearch(); });
 document.querySelectorAll('.quick button').forEach(b=> b.onclick=()=>{ $('q').value=b.dataset.q; doSearch(); });
 $('doIngest').onclick=doIngest;
-$('doFinetune').onclick=doFinetune;
-$('refreshReleases').onclick=refreshReleases;
 
-ping(); refreshReleases();
+ping();
 </script>
 </body>
 </html>

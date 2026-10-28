@@ -22,10 +22,16 @@ export const MAIN_MIN_WIDTH = 620
 export const STANDARD_DOCK_WIDTH = 448
 export const WIDE_DOCK_WIDTH = 600
 
+export const SIDEBAR_MIN_WIDTH = 156
+export const SIDEBAR_MAX_WIDTH = 320
+export const STANDARD_SIDEBAR_WIDTH = 182
+
 export const LAYOUT_STORAGE = {
   dockCollapsed: 'neuronote-dock-collapsed',
   dockWide: 'neuronote-dock-wide',
   dockWidth: 'neuronote-dock-width',
   contextCollapsed: 'neuronote-context-collapsed',
+  sidebarCollapsed: 'neuronote-sidebar-collapsed',
+  sidebarWidth: 'neuronote-sidebar-width',
   patient: 'neuronote-patient-',
 } as const

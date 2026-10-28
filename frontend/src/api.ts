@@ -61,10 +61,15 @@ export interface Review {
   confirmation: { actor_id: string; created_at: number } | null; suggestions: Suggestion[];
   history: { id: string; number: number; author_id: string; created_at: number }[];
 }
+export interface ImagingConfig {
+  available: boolean; model: string; explicit_vision_model: boolean;
+  output_format: string; max_bytes: number; max_dimension: number;
+}
 export interface RuntimeConfig {
   asr_provider: string; text_model_provider: string; text_model_protocol?: string;
   asr_model?: string; asr_api_configured?: boolean;
   max_recording_seconds: number; max_pending_bytes: number;
+  imaging?: ImagingConfig;
 }
 export interface ReasonablenessTerm {
   id: string; std_term: string; raw_text: string; category: string; negated: boolean; certainty: string;
@@ -128,6 +133,11 @@ export interface ExamComparison {
   items: ExamComparisonItem[]; questions: ExamQuestion[];
 }
 
+export interface ImagingEvidence {
+  id: string; kind: string; model_id: string | null; prompt_version: string; sha256: string;
+  findings: string; impression: string; quality: string; status: string; degraded: boolean;
+  created_at: number; reviewed_at: number | null;
+}
 export interface SelectionMeta {
   enabled: boolean; mode: 'rrf' | 'rrf_fallback' | 'agentic'; model_id: string | null;
   candidates: string[]; selected: string[]; reasons: Record<string, string>;
@@ -145,10 +155,12 @@ export interface ReasonablenessRun {
   selection?: SelectionMeta | null;
   history_timeline?: HistoryTimelineItem[] | null;
   history_evidence?: HistoryEvidence | null;
+  imaging_evidence?: ImagingEvidence[] | null;
   provenance?: {
     findings_engine: string; finding_sources: Record<string, number>; guideline_sources: Record<string, number>;
     similarity: Record<string, { method: string; field: string; range: number[]; threshold: number | null }>;
     text_model: { id: string | null; role: string }; web_search_enabled: boolean;
+    imaging_sources?: number;
   };
 }
 
@@ -165,25 +177,35 @@ export const decideReasonablenessQuestion = (runId: string, target: string, stat
     json('PATCH', { status, note }))
 
 export interface ImagingStudy {
-  id: string; encounter_id: string; kind: string; filename: string; model_id: string | null;
-  findings: string; impression: string; degraded: boolean; created_at: number;
+  id: string; encounter_id: string; document_id: string | null; kind: string; filename: string;
+  note: string; model_id: string | null; prompt_version: string; request_id: string;
+  sha256: string; mime: string; width: number; height: number; original_width: number;
+  original_height: number; bytes: number; findings: string; impression: string; quality: string;
+  status: 'draft' | 'confirmed' | 'rejected' | string; degraded: boolean; error_code: string;
+  latency_ms: number; reviewed_at: number | null; created_at: number;
 }
-export interface ImagingAnalysis { study: ImagingStudy; text: string }
+export interface ImagingAnalysis { study: ImagingStudy; text: string; reused: boolean }
+export interface ImportedFact {
+  id: string; encounter_id: string; statement: string; section: string; concept: string;
+  status: string; source: Record<string, unknown>; created_at: number;
+}
 
 // 影像输入：原始二进制 body（避免 multipart 依赖），元数据走查询参数。
-export async function analyzeImaging(encounterId: string, file: File, kind: string): Promise<ImagingAnalysis> {
-  const query = new URLSearchParams({ kind, filename: file.name })
-  const response = await fetch('/api/encounters/' + encounterId + '/imaging?' + query.toString(), {
-    method: 'POST', credentials: 'same-origin', body: file,
+export async function analyzeImaging(encounterId: string, file: File, kind: string, note = '',
+  documentId?: string): Promise<ImagingAnalysis> {
+  const query = new URLSearchParams({ kind, filename: file.name, note })
+  if (documentId) query.set('document_id', documentId)
+  return api<ImagingAnalysis>('/encounters/' + encounterId + '/imaging?' + query.toString(), {
+    method: 'POST', body: file,
     headers: { 'Content-Type': file.type || 'application/octet-stream' },
-  })
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}))
-    const detail = body.detail ?? {}
-    throw new ApiError(response.status, typeof detail === 'string' ? detail : detail.message ?? `影像分析失败 (${response.status})`, detail)
-  }
-  return await response.json() as ImagingAnalysis
+  }, 120000)
 }
+export const listImaging = (encounterId: string) =>
+  api<ImagingStudy[]>('/encounters/' + encounterId + '/imaging')
+export const decideImaging = (studyId: string, status: 'confirmed' | 'rejected') =>
+  api<ImagingStudy>('/imaging/' + studyId + '/decision', json('POST', { status }))
+export const importImagingFact = (studyId: string) =>
+  api<ImportedFact>('/imaging/' + studyId + '/import-fact', { method: 'POST' })
 
 export interface AdminUser extends User { active: boolean }
 export interface AdminUserList { items: AdminUser[]; total: number }

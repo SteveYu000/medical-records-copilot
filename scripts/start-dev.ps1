@@ -51,14 +51,14 @@ if ($LASTEXITCODE -ne 0) { throw '第三方许可证声明生成失败' }
 & $nodeExe (Join-Path $projectRoot 'scripts/package-source.mjs')
 if ($LASTEXITCODE -ne 0) { throw '对应源码归档生成失败' }
 $viteScript = Join-Path $frontendRoot 'node_modules\vite\bin\vite.js'
-# 指南检索服务（backend/app/modules/pdf检索）需要 chromadb/kuzu/transformers 等依赖；
+# 指南检索服务（backend/app/modules/pdf检索）需要 chromadb/kuzu/httpx 等依赖；
 # 依次尝试 RAG_PYTHON 环境变量、已知依赖环境、后端解释器。
 $ragRoot = Join-Path $projectRoot 'backend\app\modules\pdf检索'
 $ragCandidates = @($env:RAG_PYTHON, 'C:\D\codeEnvironment\pyhonEnv\python3.12.8\python.exe', $pythonExe)
 $ragPython = $null
 foreach ($candidate in $ragCandidates) {
     if (-not $candidate -or -not (Test-Path -LiteralPath $candidate)) { continue }
-    & $candidate -c "import chromadb, kuzu, transformers" 2>$null
+    & $candidate -c "import chromadb, kuzu, httpx" 2>$null
     if ($LASTEXITCODE -eq 0) { $ragPython = $candidate; break }
 }
 $ragEnabled = [bool]$ragPython -and (Test-Path -LiteralPath (Join-Path $ragRoot 'api.py'))
@@ -113,7 +113,7 @@ try {
         if (Wait-Ready { Invoke-RestMethod -Uri 'http://127.0.0.1:8077/health' -TimeoutSec 5 | Out-Null } 30) {
             Write-Output '指南检索服务已就绪：http://127.0.0.1:8077/'
         } else {
-            Write-Output '指南检索服务暂未就绪（首次检索时才加载 bge-m3）。'
+            Write-Output '指南检索服务暂未就绪（请检查 SILICONFLOW_API_KEY 与索引）。'
         }
     }
     Write-Output '测试页面：http://127.0.0.1:5173；账号 doctor，密码 demo-change-me。'

@@ -25,7 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from common import (  # noqa: E402
-    BGEM3Encoder,
+    SiliconFlowEmbedder,
     MODULE_DIR,
     load_bm25_corpus,
     load_config,
@@ -79,8 +79,11 @@ def upsert_chunks(index_dir: Path, cfg: dict, doc_id: str, records: list[dict]) 
     parents = {r["chunk_id"]: r for r in records if r.get("parent_id") is None}
 
     # 1) 稠密 upsert
-    encoder = BGEM3Encoder(
-        resolve_embedding_model(cfg, index_dir), cfg["embedding_batch"], cfg["embedding_maxlen"]
+    encoder = SiliconFlowEmbedder(
+        resolve_embedding_model(cfg, index_dir),
+        cfg["embedding_batch"],
+        cfg["embedding_maxlen"],
+        api_base=cfg.get("embedding_api_base"),
     )
     texts = [c["content"] for c in children]
     embeddings = encoder.encode(texts, progress=bool(texts)) if texts else []

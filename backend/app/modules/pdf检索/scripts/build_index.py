@@ -26,7 +26,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from common import (  # noqa: E402
-    BGEM3Encoder,
+    SiliconFlowEmbedder,
     load_config,
     resolve_chroma_dir,
     resolve_embedding_model,
@@ -95,8 +95,11 @@ def build_chroma(index_dir: Path, cfg: dict, children: list[dict]) -> None:
     name = cfg["chroma_collection"]
     collection = client.create_collection(name, metadata={"hnsw:space": "cosine"})
 
-    encoder = BGEM3Encoder(
-        resolve_embedding_model(cfg, index_dir), cfg["embedding_batch"], cfg["embedding_maxlen"]
+    encoder = SiliconFlowEmbedder(
+        resolve_embedding_model(cfg, index_dir),
+        cfg["embedding_batch"],
+        cfg["embedding_maxlen"],
+        api_base=cfg.get("embedding_api_base"),
     )
     texts = [c["content"] for c in children]
     embeddings = encoder.encode_cached(texts, index_dir / "emb_cache", chunk=1000, progress=True)

@@ -1,29 +1,66 @@
 # SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""pdf检索 · 方案C 公共工具：配置、bge-m3 编码、分词、路径。
+"""pdf检索 · 方案C 公共工具：配置、硅基流动向量/重排 API、分词、路径。
 
 数据流：读取 `pdf分块` 的分块 jsonl → 建 Chroma 稠密索引 + BM25 稀疏索引 + 字符 bigram 倒排 + Kùzu 图谱。
-所有产物落在本模块 `index/` 下，不依赖任何外部服务。
+稠密向量与可选重排通过硅基流动（SiliconFlow）HTTP API 完成，本进程不加载 torch/transformers；
+索引、BM25 语料与父块表仍落在本模块 `index/` 下。
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 MODULE_DIR = Path(__file__).resolve().parent.parent
 CONFIG_PATH = MODULE_DIR / "config.json"
+DEFAULT_API_BASE = "https://api.siliconflow.cn/v1"
+
+
+def _load_env() -> None:
+    """加载项目根目录 / 模块目录的 .env；已存在的环境变量优先（容器注入）。"""
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    parents = MODULE_DIR.parents
+    root = parents[3] if len(parents) > 3 else MODULE_DIR
+    candidates = (root / ".env", root / "backend" / ".env", MODULE_DIR / ".env")
+    for candidate in candidates:
+        if candidate.is_file():
+            load_dotenv(candidate, override=False)
+
+
+_load_env()
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, "") or default)
+    except ValueError:
+        return default
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, "") or default)
+    except ValueError:
+        return default
 
 DEFAULT_CONFIG = {
     "chunk_source": "../pdf分块/父子分块算法（最终)/output",
     "index_dir": "index",
     "data_dir": "data",
     "uploads_dir": "uploads",
+    "embedding_provider": "siliconflow",
+    "embedding_api_base": "https://api.siliconflow.cn/v1",
     "embedding_model_id": "BAAI/bge-m3",
     "embedding_batch": 16,
     "embedding_maxlen": 256,
@@ -59,7 +96,14 @@ def _ascii_store(target: Path, prefix: str) -> Path:
     `chroma.sqlite3` 而不落 `header.bin/data_level0.bin` 等 hnsw 段文件，重开时报
     “Error loading hnsw index”；Kùzu 直接 “Cannot open file”。本项目路径含中文，
     因此在 `index/` 写一个 `.path` 指针，真实数据落在临时目录。
+    生产部署可设置 `RAG_STORE_DIR`（纯 ASCII 目录）把 Chroma/Kùzu 固定到可持久化位置。
     """
+    override = os.getenv("RAG_STORE_DIR", "").strip()
+    if override:
+        actual = Path(override) / prefix
+        actual.parent.mkdir(parents=True, exist_ok=True)
+        (Path(target).parent / f"{prefix}.path").write_text(str(actual), encoding="utf-8")
+        return actual
     if os.name != "nt" or str(target).isascii():
         return target
     key = hashlib.sha1(str(target).encode("utf-8")).hexdigest()[:12]
@@ -101,18 +145,12 @@ def save_releases(index_dir: Path, data: dict) -> None:
 
 
 def resolve_embedding_model(cfg: dict, index_dir: Path) -> str:
-    """返回当前生效的嵌入模型标识：优先已激活的微调发布，否则用配置里的基座。
+    """返回当前生效的嵌入模型标识。
 
-    返回值可能是 HuggingFace 模型 id，也可能是本地的微调模型目录路径。
+    API 模式只使用配置/环境变量指定的远程模型；本地微调发布（releases.json）不再参与，
+    避免把本地目录当作远程模型名发给硅基流动。
     """
-    releases = load_releases(index_dir)
-    active = releases.get("active")
-    if active:
-        entry = releases["releases"].get(active, {})
-        model_dir = entry.get("model_dir")
-        if model_dir and Path(model_dir).is_dir():
-            return model_dir
-    return cfg["embedding_model_id"]
+    return (os.getenv("SILICONFLOW_EMBEDDING_MODEL") or cfg["embedding_model_id"]).strip()
 
 
 # --------------------------------------------------------------------------- #
@@ -173,87 +211,126 @@ def save_lexical(index_dir: Path, index: dict) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# bge-m3 编码（transformers + torch CPU，CLS pooling + L2 归一化）
+# 硅基流动 API 客户端（embedding + rerank）
 # --------------------------------------------------------------------------- #
-class BGEM3Encoder:
+class _SiliconFlowClient:
+    """共享的重试、鉴权与错误处理；API key 只从环境变量/.env 读取。"""
+
+    def __init__(
+        self,
+        api_base: str | None = None,
+        api_key: str | None = None,
+        timeout: float | None = None,
+        max_retries: int | None = None,
+    ):
+        env_base = os.getenv("SILICONFLOW_BASE_URL") or DEFAULT_API_BASE
+        self.api_base = (api_base or env_base).rstrip("/")
+        self.api_key = (api_key or os.getenv("SILICONFLOW_API_KEY") or "").strip()
+        self.timeout = (
+            timeout if timeout is not None else _env_float("SILICONFLOW_TIMEOUT_SECONDS", 60.0)
+        )
+        self.max_retries = (
+            max_retries if max_retries is not None else _env_int("SILICONFLOW_MAX_RETRIES", 4)
+        )
+        self.max_retries = max(1, self.max_retries)
+        self._client = None
+        self._lock = threading.Lock()
+
+    def _ensure_client(self):
+        if self._client is not None:
+            return self._client
+        with self._lock:
+            if self._client is None:
+                if not self.api_key:
+                    raise RuntimeError(
+                        "未配置 SILICONFLOW_API_KEY（写入项目根目录 .env 或设置环境变量）"
+                    )
+                import httpx
+
+                self._client = httpx.Client(
+                    base_url=self.api_base,
+                    timeout=self.timeout,
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    # SiliconFlow reaches the public endpoint directly here; the
+                    # system proxy is slow/unavailable and causes long timeouts.
+                    trust_env=os.getenv("SILICONFLOW_TRUST_ENV", "0").strip().lower()
+                    in {"1", "true", "yes", "on"},
+                )
+            return self._client
+
+    def _post(self, path: str, payload: dict) -> dict:
+        import httpx
+
+        client = self._ensure_client()
+        last_error: Exception | None = None
+        for attempt in range(1, self.max_retries + 1):
+            try:
+                response = client.post(path, json=payload)
+                if response.status_code == 200:
+                    return response.json()
+                detail = response.text[:500]
+                if response.status_code in {429, 500, 502, 503, 504} and attempt < self.max_retries:
+                    time.sleep(min(2 ** (attempt - 1), 8))
+                    continue
+                raise RuntimeError(f"硅基流动 API {path} 返回 {response.status_code}: {detail}")
+            except httpx.HTTPError as exc:  # 连接/超时错误可重试
+                last_error = exc
+                if attempt < self.max_retries:
+                    time.sleep(min(2 ** (attempt - 1), 8))
+                    continue
+                break
+        raise RuntimeError(f"硅基流动 API 调用失败：{last_error}")
+
+
+class SiliconFlowEmbedder(_SiliconFlowClient):
+    """bge-m3 向量编码（硅基流动 /v1/embeddings），返回 L2 归一化向量。"""
+
     def __init__(
         self,
         model_id: str = "BAAI/bge-m3",
         batch_size: int = 16,
         max_length: int = 256,
-        quantize: bool = True,
+        api_base: str | None = None,
+        api_key: str | None = None,
     ):
+        super().__init__(api_base=api_base, api_key=api_key)
         self.model_id = model_id
-        self.batch_size = batch_size
+        self.batch_size = max(1, int(batch_size))
         self.max_length = max_length
-        self.quantize = quantize
-        self._tokenizer = None
-        self._model = None
-        self._torch = None
-        self._lock = threading.Lock()
+        self.max_chars = max(1, _env_int("SILICONFLOW_MAX_INPUT_CHARS", 8000))
 
-    def _ensure_loaded(self):
-        # 并发首请求可能同时触发加载；必须等全部字段就绪后再返回，
-        # 否则另一线程会看到 _model 已赋值但 _torch 仍为 None 而崩溃。
-        if self._model is not None and self._torch is not None:
-            return self._tokenizer, self._model, self._torch
-        with self._lock:
-            if self._model is not None and self._torch is not None:
-                return self._tokenizer, self._model, self._torch
-            return self._load()
-    def _load(self):
-        import torch
-        from huggingface_hub import snapshot_download
-        from transformers import AutoModel, AutoTokenizer
+    def _embed_batch(self, batch: list[str]) -> list[list[float]]:
+        data = self._post(
+            "/embeddings",
+            {"model": self.model_id, "input": batch, "encoding_format": "float"},
+        )
+        items = data.get("data") or []
+        if len(items) != len(batch):
+            raise RuntimeError(f"embedding 返回数量不匹配：{len(items)} != {len(batch)}")
+        vectors: list[list[float]] = []
+        for item in sorted(items, key=lambda row: int(row.get("index", 0))):
+            raw = item.get("embedding") or []
+            if not raw:
+                raise RuntimeError("embedding 返回空向量")
+            norm = math.sqrt(sum(float(value) * float(value) for value in raw)) or 1.0
+            vectors.append([float(value) / norm for value in raw])
+        return vectors
 
-        torch.set_num_threads(os.cpu_count() or 4)
-        if Path(self.model_id).is_dir():
-            local_path = self.model_id  # 微调后的本地模型目录
-        else:
-            try:
-                local_path = snapshot_download(self.model_id, local_files_only=True)
-            except Exception:
-                os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")
-                local_path = snapshot_download(self.model_id)
-        self._tokenizer = AutoTokenizer.from_pretrained(local_path, local_files_only=True)
-        self._model = AutoModel.from_pretrained(local_path, local_files_only=True)
-        if self.quantize:
-            try:
-                self._model = torch.quantization.quantize_dynamic(
-                    self._model, {torch.nn.Linear}, dtype=torch.qint8
+    def encode(
+        self, texts: list[str], batch_size: int | None = None, progress: bool = False
+    ) -> list[list[float]]:
+        if not texts:
+            return []
+        size = max(1, int(batch_size or self.batch_size))
+        prepared = [((text or "").strip() or " ")[: self.max_chars] for text in texts]
+        vectors: list[list[float]] = []
+        for start in range(0, len(prepared), size):
+            vectors.extend(self._embed_batch(prepared[start : start + size]))
+            if progress:
+                print(
+                    f"[api-embed] {min(start + size, len(prepared))}/{len(prepared)}",
+                    flush=True,
                 )
-            except Exception as exc:  # 量化失败则回退到 fp32
-                print(f"[bge-m3] quantize skipped: {exc}", flush=True)
-        self._model.eval()
-        self._torch = torch
-        return self._tokenizer, self._model, self._torch
-
-    def encode(self, texts: list[str], batch_size: int | None = None, progress: bool = False) -> list[list[float]]:
-        import torch.nn.functional as F
-
-        tokenizer, model, torch = self._ensure_loaded()
-        bs = batch_size or self.batch_size
-        total = len(texts)
-        order = sorted(range(total), key=lambda i: len(texts[i]))
-        vectors: list[list[float] | None] = [None] * total
-        done = 0
-        with torch.inference_mode():
-            for start in range(0, total, bs):
-                idxs = order[start : start + bs]
-                encoded = tokenizer(
-                    [texts[i] for i in idxs],
-                    padding=True,
-                    truncation=True,
-                    max_length=self.max_length,
-                    return_tensors="pt",
-                )
-                output = model(**encoded)
-                cls_vec = F.normalize(output.last_hidden_state[:, 0], p=2, dim=1)
-                for offset, vec in enumerate(cls_vec.cpu().tolist()):
-                    vectors[idxs[offset]] = vec
-                done = min(start + bs, total)
-                if progress:
-                    print(f"[bge-m3] {done}/{total}", flush=True)
         return vectors
 
     def encode_cached(
@@ -268,7 +345,7 @@ class BGEM3Encoder:
 
         cache_dir = Path(cache_dir)
         cache_dir.mkdir(parents=True, exist_ok=True)
-        # 缓存必须绑定“模型 + 文本内容”；否则切换微调模型后重建索引会误用旧向量。
+        # 缓存必须绑定“模型 + 文本内容”；否则切换模型后重建索引会误用旧向量。
         digest = hashlib.sha1()
         digest.update(str(self.model_id).encode("utf-8"))
         digest.update(b"\x00")
@@ -295,3 +372,43 @@ class BGEM3Encoder:
             if progress:
                 print(f"[cache] {start + size}/{total}", flush=True)
         return np.vstack(parts).tolist()
+
+
+class SiliconFlowReranker(_SiliconFlowClient):
+    """交叉编码器重排（硅基流动 /v1/rerank，默认 BAAI/bge-reranker-v2-m3）。"""
+
+    def __init__(
+        self,
+        model_id: str = "BAAI/bge-reranker-v2-m3",
+        api_base: str | None = None,
+        api_key: str | None = None,
+    ):
+        super().__init__(api_base=api_base, api_key=api_key)
+        self.model_id = model_id
+        self.batch_size = max(1, _env_int("SILICONFLOW_RERANK_BATCH", 100))
+
+    def score(self, query: str, docs: list[str]) -> list[float]:
+        if not docs:
+            return []
+        scores = [0.0] * len(docs)
+        for start in range(0, len(docs), self.batch_size):
+            batch = docs[start : start + self.batch_size]
+            data = self._post(
+                "/rerank",
+                {
+                    "model": self.model_id,
+                    "query": query,
+                    "documents": batch,
+                    "top_n": len(batch),
+                    "return_documents": False,
+                },
+            )
+            for item in data.get("results") or []:
+                index = int(item.get("index", 0))
+                if 0 <= index < len(batch):
+                    scores[start + index] = float(item.get("relevance_score", 0.0))
+        return scores
+
+
+# 兼容旧导入名；end-api 中不再有本地 torch 编码器。
+BGEM3Encoder = SiliconFlowEmbedder

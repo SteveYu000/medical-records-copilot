@@ -1,5 +1,8 @@
 # 智写病历 · 神外明证
 
+> 当前 `master` 已合入 `end-api`：指南检索的稠密向量与可选重排走硅基流动 API（`BAAI/bge-m3`），
+> 不再下载或加载本地 torch/transformers 模型。`SILICONFLOW_API_KEY` 放在项目根目录 `.env`。
+
 面向神经外科查房的病历辅助工作站，提供桌面端与手机端。
 
 ## 功能
