@@ -22,6 +22,7 @@ import time
 from sqlalchemy import delete, select
 
 from app.core.config import get_settings
+from app.core.text import redundant_colon_commas
 from app.modules.audit.service import audit
 from app.modules.clinical_facts.models import ClinicalFact
 from app.modules.documents.models import ClinicalDocument
@@ -183,9 +184,11 @@ def _build_findings(current_text: str, history_text: str, terms: list[dict], fac
     findings: list[dict] = []
 
     def add(code, severity, factor, message, suggestion=None, evidence=None):
-        findings.append({"code": code, "severity": severity, "factor": factor, "message": message,
-                         "suggestion": suggestion, "evidence": evidence or [], "location": None,
-                         "highlight_start": None, "highlight_end": None})
+        finding = {"code": code, "severity": severity, "factor": factor, "message": message,
+                   "suggestion": suggestion, "evidence": evidence or [], "location": None,
+                   "highlight_start": None, "highlight_end": None}
+        findings.append(finding)
+        return finding
 
     # 1. 完整性：主诉/查体
     if not re.search(r"主诉", current_text):
@@ -229,6 +232,12 @@ def _build_findings(current_text: str, history_text: str, terms: list[dict], fac
     if missing and len(missing) < len(required):
         add("norm_missing_fields", "green", "norm_conformance", f"书写规范强制项缺失：{'、'.join(missing)}。",
             "按书写规范补齐强制章节。")
+
+    for match in redundant_colon_commas(current_text):
+        finding = add("norm_redundant_punctuation", "green", "norm_conformance", "冒号后连续出现多余逗号。",
+                      "删除冒号后的多余逗号，保留后续正文。",
+                      [{"kind": "current", "ref": "document", "quote": match.group()}])
+        finding.update(highlight_start=match.start(), highlight_end=match.end())
 
     # 6. 时间线：章节顺序自洽的弱检查
     if diagnoses and not re.search(r"起病|发病|小时|天|周|月|年", current_text):

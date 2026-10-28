@@ -5,7 +5,6 @@ import json
 from types import SimpleNamespace
 
 import pytest
-
 from app.core.config import Settings
 from app.modules.clinical_facts.extraction import source_units
 from app.modules.documents import normalization as wording
@@ -73,6 +72,18 @@ def test_patient_speech_observations_are_not_deleted_as_fillers(settings):
     text = "患者言语反应仅能回答 嗯。呃逆仍存在。"
     result = wording.normalize(units(text))
     assert "".join(result["texts"].values()) == text
+
+
+def test_quote_layout_and_redundant_comma_are_cleaned_with_an_audit_record(settings):
+    text = '入院情况（含查体）： ，因“左上肢麻木11天余。\n”入院。'
+    raw = units(text)
+    result = wording.normalize(raw)
+    assert result["texts"]["0"] == '入院情况（含查体）：因“左上肢麻木11天余。”入院。'
+    assert wording.anchors(result["texts"]["0"]) == wording.anchors(text)
+    assert raw[0]["statement"] == text
+    change = result["report"]["changes"][0]
+    assert change["original"] == text and change["requires_review"] is True
+    assert text[change["source"]["start"]:change["source"]["end"]] == text
 
 
 def test_terminology_change_requires_exact_evidence_and_keeps_original_source(settings, monkeypatch):

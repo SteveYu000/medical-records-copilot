@@ -8,6 +8,7 @@ import re
 
 from app.core.config import get_settings
 from app.core.errors import fail
+from app.core.text import sentence_spans
 from app.modules.clinical_facts.service import classify_statement
 from app.modules.text_model import structured as text_ai
 
@@ -42,13 +43,14 @@ def _classification(text):
 def source_units(sources):
     units = []
     for source in sources:
-        for match in re.finditer(r"[^。！？；\n]+[。！？；]?", source["text"]):
-            quote = match.group().strip()
-            if not quote or re.fullmatch(r"[\s#*\-：:]+", quote):
+        for start, end in sentence_spans(source["text"]):
+            fragment = source["text"][start:end]
+            quote = fragment.strip()
+            if not quote or re.fullmatch(r"[\s#*\-：:。！？；]+", quote):
                 continue
             if len(quote) > 500:
                 fail(422, "单段记录超过 500 字，请添加句号或换行后再整理")
-            start = match.start() + len(match.group()) - len(match.group().lstrip())
+            start += len(fragment) - len(fragment.lstrip())
             units.append({"id": str(len(units)), "statement": quote, "source": source,
                           "start": start, "end": start + len(quote), **_classification(quote)})
     if not units or len(units) > 200:

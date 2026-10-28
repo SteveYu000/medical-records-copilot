@@ -3,13 +3,12 @@
 
 import time
 
-from sqlalchemy import select
-
 from app.core.config import Settings
 from app.modules.documents.models import ClinicalDocument
 from app.modules.identity.models import User
 from app.modules.patients.models import Encounter
 from app.modules.reasonableness import service
+from sqlalchemy import select
 
 
 def _seed_document(environment, *, text, revision=2):
@@ -25,6 +24,18 @@ def _seed_document(environment, *, text, revision=2):
         db.add(document)
         db.flush()
         return document.id
+
+
+def test_review_locates_each_redundant_colon_comma_without_flagging_quoted_symbols(client, environment):
+    text = '😀符号“：，”。主诉：，头痛1天。查体: ,神志清楚。诊断：头痛。'
+    document_id = _seed_document(environment, text=text)
+    response = client.post(f"/api/documents/{document_id}/reasonableness")
+    assert response.status_code == 200, response.text
+    findings = [item for item in response.json()["findings"] if item["code"] == "norm_redundant_punctuation"]
+    assert len(findings) == 2 and all(item["severity"] == "green" for item in findings)
+    assert [text[item["highlight_start"]:item["highlight_end"]] for item in findings] == ['：，', ': ,']
+    assert all(item["evidence"][0]["quote"] == text[item["highlight_start"]:item["highlight_end"]] for item in findings)
+    assert client.get(f"/api/documents/{document_id}").json()["sections"][0]["text"] == text
 
 
 def test_reasonableness_review_runs_without_model(client, environment):

@@ -4,13 +4,12 @@
 import json
 
 import pytest
-from sqlalchemy import func, select, update
-
 from app.modules.clinical_facts import extraction
 from app.modules.clinical_facts.models import ClinicalFact
 from app.modules.documents.models import ClinicalDocument, DocumentGeneration
 from app.modules.documents.service import plain_document
 from app.modules.rounds.models import Round
+from sqlalchemy import func, select, update
 
 
 def test_generation_normalizes_draft_and_persists_evidence_without_editing_input(client, environment, monkeypatch):
@@ -85,6 +84,21 @@ def organize(client, document, round_item, key="organize"):
     return client.post(f"/api/documents/{document['id']}/organize", json={
         "expected_revision": document["revision"], "expected_input_revision": round_item["input_revision"],
         "request_key": key})
+
+
+@pytest.mark.parametrize("opening,closing", [('“', '”'), ('`', '`')])
+def test_generation_does_not_split_quotes_or_keep_a_comma_after_the_colon(client, environment, opening, closing):
+    text = f"入院情况（含查体）：，因{opening}左上肢麻木11天余。{closing}入院。"
+    encounter, round_item, document = prepare(client, text=text, kind="admission")
+    response = organize(client, document, round_item)
+    assert response.status_code == 200, response.text
+    generated = "\n".join(section["text"] for section in response.json()["document"]["sections"] if section["text"])
+    assert generated == text.replace("：，", "：")
+    assert "\n" + closing not in generated
+    assert client.get(f"/api/rounds/{round_item['id']}").json()["input_text"] == text
+    facts = client.get(f"/api/encounters/{encounter['id']}/facts").json()["items"]
+    assert len(facts) == 1 and facts[0]["statement"] == text
+    assert text[facts[0]["source"]["start"]:facts[0]["source"]["end"]] == text
 
 
 def test_organize_extracts_pending_facts_and_generates_without_inventing_normal_results(client, environment):

@@ -10,6 +10,7 @@ from collections import Counter
 from difflib import SequenceMatcher
 
 from app.core.config import get_settings
+from app.core.text import clean_punctuation
 from app.modules.documents import normalization_evidence as retrieval
 from app.modules.text_model import structured as text_ai
 
@@ -52,7 +53,7 @@ PROTECTED = re.compile(r"\d+(?:\.\d+)?(?:/\d+(?:\.\d+)?)?|[零〇一二两三四
     r"否认|未见|未诉|尚未|没有|阴性|阳性|疑似|待排|考虑|可能|计划|建议|"
     r"既往|昨日|今日|明日|术前|术后|家属|父亲|母亲|取消|停止|完成|每日|睡前|饭前|饭后|"
     r"双侧|两侧|左|右|双|无|不|未|拟|待|已|级|小时|天|周|月|年|次|片|粒")
-SPEECH_OBSERVATION = re.compile(r"发音|发声|言语|语言|仅能|说出|回答|回应|呻吟|[“”\"「」]")
+SPEECH_OBSERVATION = re.compile(r"发音|发声|言语|语言|仅能|说出|回答|回应|呻吟|[“”‘’\"'`「」『』]")
 
 
 def clean_style(text):
@@ -65,6 +66,7 @@ def clean_style(text):
             text = cleaned
     for before, after in STYLE_PAIRS.items():
         text = text.replace(before, after)
+    text = clean_punctuation(text)
     text = re.sub(r"患者诉[，,：:]\s*", "患者诉", text)
     if not speech_observation:
         text = re.sub(r"(?<=[\u4e00-\u9fffA-Za-z\d])(?:啊|呀)(?=[。；]|$)", "", text)
@@ -208,7 +210,7 @@ def normalize(units, *, excluded=()):
             continue
         if cleaned != text:
             edits.append({"id": "style-" + unit["id"], "original": text, "replacement": cleaned,
-                "kind": "filler", "reason": "清理独立语气词、规范患者称谓和标点。", "evidence": []})
+                "kind": "filler", "reason": "清理独立语气词，规范称谓、标点及引号换行。", "evidence": []})
         texts[unit["id"]] = cleaned
         if cleaned != unit["statement"]:
             report["changes"].append({"unit_id": unit["id"], "original": unit["statement"], "text": cleaned,
