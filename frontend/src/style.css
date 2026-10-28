@@ -23,6 +23,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
   grid-template-columns: minmax(0, 1fr) var(--dock-width);
   height: 100dvh;
   min-width: 0;
+  transition: grid-template-columns .22s ease;
 }
 .workstation-frame.dock-wide { --dock-width: 600px; }
 .workstation-frame.dock-collapsed { --dock-width: 60px; }
@@ -39,13 +40,92 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .header-actions .mobile-entry { align-self: center; padding: 5px 9px; border: 1px solid var(--line, #d8dee8); border-radius: 7px; color: inherit; text-decoration: none; font-size: 12px; white-space: nowrap; }
 .header-actions .mobile-entry:hover { border-color: #1950f5; color: #1950f5; }
 .emr-main > .clinical-layout {
+  position: relative;
   display: grid;
   flex: 1;
   height: auto;
   min-height: 0;
-  grid-template-columns: 182px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width, 182px) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
+  transition: grid-template-columns .22s ease;
 }
+body.sidebar-resizing .clinical-layout,
+body.dock-resizing .workstation-frame { transition: none; }
+.emr-main > .clinical-layout > .patient-navigation { grid-column: 1; grid-row: 1; }
+.emr-main > .clinical-layout > .emr-editor { grid-column: 2; grid-row: 1; }
+.clinical-layout.sidebar-collapsed .patient-navigation { display: none; }
+
+.sidebar-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--sidebar-width, 182px);
+  width: 14px;
+  transform: translateX(-50%);
+  z-index: 30;
+  cursor: col-resize;
+  touch-action: none;
+  background: transparent;
+}
+.sidebar-resizer::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: transparent;
+  transition: background-color .15s ease;
+}
+.sidebar-resizer::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 44px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: #fff;
+  border: 1px solid #c2cfe2;
+  box-shadow: 0 2px 8px #24406b1f;
+  opacity: .55;
+  transition: opacity .15s ease, background-color .15s ease, border-color .15s ease;
+}
+.sidebar-resizer:hover::before,
+.sidebar-resizer:focus-visible::before,
+.sidebar-resizer.active::before { background: #a9bce0; }
+.sidebar-resizer:hover::after,
+.sidebar-resizer:focus-visible::after,
+.sidebar-resizer.active::after { opacity: 1; }
+.sidebar-resizer:hover::after,
+.sidebar-resizer:focus-visible::after { background: var(--blue); border-color: var(--blue); }
+body.sidebar-resizing,
+body.sidebar-resizing * { cursor: col-resize !important; user-select: none !important; }
+
+.sidebar-reopen {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 26;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 5px;
+  border: 1px solid #c4d0e1;
+  border-left: 0;
+  border-radius: 0 8px 8px 0;
+  background: #fff;
+  color: #526a8c;
+  box-shadow: 3px 0 12px #24406b12;
+  cursor: pointer;
+}
+.sidebar-reopen svg { width: 16px; height: 16px; }
+.sidebar-reopen span { writing-mode: vertical-rl; font-size: 12px; letter-spacing: 2px; }
+.sidebar-reopen:hover { color: var(--blue); border-color: #b9caff; }
 .emr-main > .inpatient-management { flex: 1; width: 100%; min-height: 0; overflow-y: auto; }
 .emr-tools { height: auto; min-height: 55px; }
 .emr-tools > div { flex-wrap: wrap; }
@@ -57,7 +137,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 
 @media (min-width: 1800px) {
   .workstation-frame { --dock-width: 510px; }
-  .emr-main > .clinical-layout { grid-template-columns: 200px minmax(0, 1fr); }
+  .emr-main > .clinical-layout { grid-template-columns: var(--sidebar-width, 200px) minmax(0, 1fr); }
 }
 @media (max-width: 2000px) {
   .emr-name .simulation { display: none; }
@@ -65,7 +145,7 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 @media (max-width: 1200px) {
   .workstation-frame { --dock-width: 420px; }
   .workstation-frame.dock-wide { --dock-width: 500px; }
-  .emr-main > .clinical-layout { grid-template-columns: 154px minmax(0, 1fr); }
+  .emr-main > .clinical-layout { grid-template-columns: var(--sidebar-width, 154px) minmax(0, 1fr); }
   .emr-header { padding: 0 15px; gap: 10px; }
   .emr-header .emr-tabs button { padding-inline: 10px; }
   .header-actions button { padding-inline: 5px; }
@@ -79,6 +159,8 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 @media (max-width: 950px) {
   .workstation-frame { display: block; height: auto; min-height: 100dvh; }
   .emr-main > .clinical-layout { flex: none; grid-template-columns: 135px minmax(0, 1fr); }
+  .clinical-layout.sidebar-collapsed .patient-navigation { display: flex; }
+  .sidebar-resizer, .sidebar-reopen { display: none !important; }
   .emr-main > .inpatient-management { overflow-y: visible; }
   .review-content { overflow-y: visible; }
   .assistant-dock > .dock-review { flex: 1 0 auto; overflow: visible; }

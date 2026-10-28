@@ -3,9 +3,11 @@
 
 import { createApp } from 'vue'
 import App from './App.vue'
+import GraphPage from './GraphPage.vue'
 import MobileApp from './mobile/MobileApp.vue'
 import './style.css'
 
 const mobileEntry = window.location.pathname.startsWith('/mobile') || window.location.hostname.startsWith('mobile.')
-const Root = mobileEntry ? MobileApp : App
+const graphEntry = window.location.pathname.startsWith('/graph')
+const Root = mobileEntry ? MobileApp : graphEntry ? GraphPage : App
 createApp(Root).mount('#app')

@@ -1,14 +1,12 @@
-# app/modules/pdf检索 依赖（方案C：嵌入式向量库 + 图谱）
-# Windows 本地可直接 pip install -r requirements.txt；容器见同目录 Dockerfile（CPU 版 torch）。
+# app/modules/pdf检索 依赖（方案C：嵌入式向量库 + 图谱；向量/重排走硅基流动 API）
+# Windows 本地可直接 pip install -r requirements.txt；容器见同目录 Dockerfile。
 fastapi>=0.115
-python-multipart>=0.0.20
 uvicorn[standard]>=0.34
+python-multipart>=0.0.20
 httpx>=0.28
 numpy>=1.26
 jieba>=0.42.1
 rank-bm25>=0.2.2
 chromadb>=0.5.5
 kuzu>=0.6.0
-transformers>=4.40
-huggingface-hub>=0.23
-torch>=2.2
+python-dotenv>=1.0

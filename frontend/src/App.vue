@@ -10,8 +10,9 @@ import type { ClinicalDocument, DocumentConfirmation } from './completion/types'
 import { useWorkspace } from './workstation/useWorkspace'
 import { useClinicalReader } from './composables/useClinicalReader'
 import { useDockLayout } from './composables/useDockLayout'
+import { usePaneLayout } from './composables/usePaneLayout'
 import { useReadingPreferences } from './composables/useReadingPreferences'
-import { DOCK_MIN_WIDTH, LAYOUT_STORAGE } from './app/constants'
+import { DOCK_MIN_WIDTH, LAYOUT_STORAGE, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from './app/constants'
 import type { DockTab, DocumentStatus, EditMode, WorkspacePage } from './app/types'
 import AppHeader from './components/layout/AppHeader.vue'
 import WorkRibbon from './components/layout/WorkRibbon.vue'
@@ -19,6 +20,8 @@ import PatientSidebar from './components/layout/PatientSidebar.vue'
 import DocumentPane from './components/layout/DocumentPane.vue'
 import AssistantDock from './components/layout/AssistantDock.vue'
 import DockResizer from './components/layout/DockResizer.vue'
+import SidebarResizer from './components/layout/SidebarResizer.vue'
+import Icon from './workstation/Icon.vue'
 import LoginOverlay from './components/dialogs/LoginOverlay.vue'
 import AccountDialog from './components/dialogs/AccountDialog.vue'
 import InfoDialog from './components/dialogs/InfoDialog.vue'
@@ -52,10 +55,16 @@ const connection = ref('正在检查')
 
 const {
   dockCollapsed, dockWide, contextCollapsed, maxDockWidth, effectiveDockWidth,
-  layoutPresets, activeLayout, frameStyle,
+  layoutPresets, activeLayout, frameStyle: dockFrameStyle,
   applyWidth, persistWidth, nudgeWidth, setWidthLimit, resetWidth, chooseLayout,
   toggleDock, revealDock, toggleContext,
 } = useDockLayout()
+const {
+  sidebarCollapsed, effectiveSidebarWidth, sidebarStyle,
+  applySidebarWidth, persistSidebarWidth, nudgeSidebarWidth, setSidebarWidthLimit,
+  resetSidebarWidth, toggleSidebar,
+} = usePaneLayout()
+const frameStyle = computed(() => ({ ...dockFrameStyle.value, ...sidebarStyle.value }))
 const { fontSize, canDecrease, canIncrease, setFont, adjustFont } = useReadingPreferences()
 const reader = useClinicalReader(workspace)
 const {
@@ -327,7 +336,7 @@ onUnmounted(() => window.removeEventListener('keydown', saveShortcut))
 
 <template>
   <a class="skip-link" :href="activePage === 'writing' ? '#round-input' : activePage === 'inpatients' ? '#inpatient-query' : '#admin-title'">{{ activePage === 'writing' ? '跳至助手录入区' : activePage === 'inpatients' ? '跳至患者检索区' : '跳至管理员信息' }}</a>
-  <div class="workstation-frame" :class="{ 'dock-wide': dockWide, 'dock-collapsed': dockCollapsed, 'assistant-hidden': activePage !== 'writing' }" :style="frameStyle">
+  <div class="workstation-frame" :class="{ 'dock-wide': dockWide, 'dock-collapsed': dockCollapsed, 'sidebar-collapsed': sidebarCollapsed, 'assistant-hidden': activePage !== 'writing' }" :style="frameStyle">
     <div class="emr-main">
       <AppHeader :user="user" :page="activePage" :locked="contextLocked"
         @navigate="perform(() => choosePage($event))" @open-info="openInfo" @open-account="openReauth" />
@@ -338,13 +347,21 @@ onUnmounted(() => window.removeEventListener('keydown', saveShortcut))
       <SystemAdmin v-if="user && activePage === 'admin'" :user="user" :connection="connection" :config="config" />
       <InpatientManagement v-if="user && activePage === 'inpatients'" :selected-id="patient?.id" :locked="contextLocked"
         @open-patient="perform(() => openInpatient($event))" />
-      <div v-show="activePage === 'writing'" id="clinical-layout" class="clinical-layout">
+      <div v-show="activePage === 'writing'" id="clinical-layout" class="clinical-layout"
+        :class="{ 'sidebar-collapsed': sidebarCollapsed }">
         <PatientSidebar v-model:query="query" :user="user" :locked="contextLocked" :total="total" :patients="patients"
           :selected-id="patient?.id" :busy="busy" :offset="offset" :document-type="readerType"
           :workbench-ready="workbenchReady"
           @search="perform(() => workspace.loadPatients(true))" @select-patient="perform(() => choosePatient($event))"
           @page="changePatientPage" @select-document="perform(() => chooseDocument($event))"
-          @open-versions="perform(async () => openVersions())" @open-preferences="openInfo('preferences')" />
+          @open-versions="perform(async () => openVersions())" @open-preferences="openInfo('preferences')"
+          @toggle="toggleSidebar" />
+        <SidebarResizer v-if="!sidebarCollapsed" :width="effectiveSidebarWidth"
+          :min="SIDEBAR_MIN_WIDTH" :max="SIDEBAR_MAX_WIDTH"
+          @resize="applySidebarWidth" @commit="persistSidebarWidth" @reset="resetSidebarWidth"
+          @nudge="nudgeSidebarWidth" @limit="setSidebarWidthLimit" />
+        <button v-show="sidebarCollapsed" type="button" class="sidebar-reopen" aria-label="展开患者导航"
+          @click="toggleSidebar"><Icon name="chevron-right" /><span>患者导航</span></button>
         <DocumentPane ref="documentPane" v-show="activePage === 'writing'" :patient="patient" :current-round="currentRound"
           :title="readerTitle" :document="readerDocument" :preview="preview" :status="readerStatus" :meta="readerMeta"
           :editable="centerEditable" :readonly="documentReadonly" :font-size="fontSize" :can-decrease="canDecrease"

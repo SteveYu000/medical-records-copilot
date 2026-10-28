@@ -3,6 +3,9 @@
 
 """方案 C/D：领域微调闭环（构造样本 → 微调嵌入 → 评估 → 发布/回滚）。
 
+注意：本脚本是 `end-debug` 本地模型流程的保留实现，需要自行安装 torch/transformers；
+`end-api` 的 HTTP 服务使用硅基流动 API，微调/发布接口已关闭（返回 501）。
+
 流程：
     1. 从 `pdf分块` 的子块构造 (query, positive) 训练对：query=子块所属小节标题，positive=子块正文。
     2. 用 transformers + torch 直接做对比学习（in-batch negatives，等价 MultipleNegativesRankingLoss），

@@ -25,13 +25,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from common import (  # noqa: E402
-    BGEM3Encoder,
     MODULE_DIR,
     load_bm25_corpus,
     load_config,
     load_parents,
+    make_embedder,
     resolve_chroma_dir,
-    resolve_embedding_model,
     resolve_graph_path,
     resolve_path,
     save_bm25_corpus,
@@ -79,9 +78,7 @@ def upsert_chunks(index_dir: Path, cfg: dict, doc_id: str, records: list[dict]) 
     parents = {r["chunk_id"]: r for r in records if r.get("parent_id") is None}
 
     # 1) 稠密 upsert
-    encoder = BGEM3Encoder(
-        resolve_embedding_model(cfg, index_dir), cfg["embedding_batch"], cfg["embedding_maxlen"]
-    )
+    encoder = make_embedder(cfg, index_dir)
     texts = [c["content"] for c in children]
     embeddings = encoder.encode(texts, progress=bool(texts)) if texts else []
 
@@ -115,7 +112,7 @@ def upsert_chunks(index_dir: Path, cfg: dict, doc_id: str, records: list[dict]) 
 
     # 3) BM25 语料（按 id 去重后追加）
     corpus = load_bm25_corpus(index_dir)
-    token_map = dict(zip(corpus["ids"], corpus["tokens"]))
+    token_map = dict(zip(corpus["ids"], corpus["tokens"], strict=True))
     for c in children:
         token_map[c["chunk_id"]] = tokenize(c["content"])
     save_bm25_corpus(index_dir, {"ids": list(token_map), "tokens": list(token_map.values())})

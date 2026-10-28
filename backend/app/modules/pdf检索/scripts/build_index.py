@@ -17,7 +17,6 @@
 
 from __future__ import annotations
 
-import argparse
 import json
 import shutil
 import sys
@@ -26,8 +25,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from common import (  # noqa: E402
-    BGEM3Encoder,
     load_config,
+    make_embedder,
     resolve_chroma_dir,
     resolve_embedding_model,
     resolve_graph_path,
@@ -95,9 +94,7 @@ def build_chroma(index_dir: Path, cfg: dict, children: list[dict]) -> None:
     name = cfg["chroma_collection"]
     collection = client.create_collection(name, metadata={"hnsw:space": "cosine"})
 
-    encoder = BGEM3Encoder(
-        resolve_embedding_model(cfg, index_dir), cfg["embedding_batch"], cfg["embedding_maxlen"]
-    )
+    encoder = make_embedder(cfg, index_dir)
     texts = [c["content"] for c in children]
     embeddings = encoder.encode_cached(texts, index_dir / "emb_cache", chunk=1000, progress=True)
 
@@ -195,6 +192,7 @@ def main() -> int:
     manifest = {
         "chunk_source": str(chunk_source),
         "embedding_model": resolve_embedding_model(cfg, index_dir),
+        "embedding_provider": cfg["embedding_provider"],
         "docs": len(doc_ids),
         "parents": len(parents),
         "children": len(children),

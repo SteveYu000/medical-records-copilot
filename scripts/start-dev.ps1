@@ -29,11 +29,13 @@ Set-LocalRetrievalUrl -EnvPath (Join-Path $backendRoot '.env')
 $ragRoot = Join-Path $projectRoot 'backend\app\modules\pdf检索'
 $previousHfHome = $env:HF_HOME
 $previousDisableXet = $env:HF_HUB_DISABLE_XET
+$previousEmbeddingProvider = $env:RAG_EMBEDDING_PROVIDER
 try {
     $ragPython = Initialize-DevRetrieval -ProjectRoot $projectRoot -BackendPython $pythonExe -InstallDependencies:$InstallDependencies
 } finally {
     $env:HF_HOME = $previousHfHome
     $env:HF_HUB_DISABLE_XET = $previousDisableXet
+    $env:RAG_EMBEDDING_PROVIDER = $previousEmbeddingProvider
 }
 if ($Restart) { & (Join-Path $PSScriptRoot 'stop-dev.ps1') -Recover }
 Assert-DevPortsAvailable @(8000,5173,8077)
@@ -70,6 +72,7 @@ $previousRetrievalUrl = $env:PDF_RETRIEVAL_URL
 $env:PDF_RETRIEVAL_URL = 'http://127.0.0.1:8077'
 if (-not $env:HF_HOME) { $env:HF_HOME = Join-Path $projectRoot 'work\huggingface' }
 if (-not $env:HF_HUB_DISABLE_XET) { $env:HF_HUB_DISABLE_XET = '1' }
+if (-not $env:RAG_EMBEDDING_PROVIDER) { $env:RAG_EMBEDDING_PROVIDER = 'local' }
 try {
     $apiArgs = @('-m','app.dev_runner','api','--pid-file','../work/api-process.json','--nonce',$nonce)
     if ($Debug) { $apiArgs += '--debug' }
@@ -143,4 +146,5 @@ try {
     $env:PDF_RETRIEVAL_URL = $previousRetrievalUrl
     $env:HF_HOME = $previousHfHome
     $env:HF_HUB_DISABLE_XET = $previousDisableXet
+    $env:RAG_EMBEDDING_PROVIDER = $previousEmbeddingProvider
 }

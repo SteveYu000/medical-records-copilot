@@ -1,0 +1,5 @@
+# Optional local encoder for scripts/start-dev.ps1 (API deployments only need requirements.txt).
+-r requirements.txt
+transformers>=4.40
+huggingface-hub>=0.23
+torch>=2.2

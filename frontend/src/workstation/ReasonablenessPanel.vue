@@ -4,7 +4,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   decideReasonablenessFinding, decideReasonablenessQuestion, getReasonableness,
   getReasonablenessRecall, runReasonableness,
@@ -27,6 +27,8 @@ const info = ref('')
 const recall = ref<RecallChain | null>(null)
 const recallBusy = ref(false)
 const recallError = ref('')
+const recallOpen = ref(true)
+const recallGraph = ref<InstanceType<typeof RecallChainGraph> | null>(null)
 let requestVersion = 0
 watch(busy, value => emit('busy', value), { flush: 'sync' })
 onUnmounted(() => { requestVersion++; emit('busy', false); emit('reviewChanged', null) })
@@ -35,7 +37,7 @@ const severityLabel: Record<string, string> = { red: '红色·法律风险强提
 const degradeLabels: Record<string, string> = {
   model_unavailable: '规则模式（未接文本模型）', history_unavailable: '无既往病历（仅按本次）',
   retrieval_unavailable: '指南检索不可用', no_evidence: '无达到阈值的指南依据',
-  web_unavailable: '二级检索（网络百科）不可用',
+  web_unavailable: '二级检索（网络百科）不可用', imaging_unavailable: '影像证据读取不可用',
 }
 const ruleCount = computed(() => run.value?.provenance?.finding_sources?.hardcoded_rule
   ?? (run.value?.findings ?? []).filter(item => item.source !== 'retrieval_rule').length)
@@ -94,7 +96,7 @@ const graphRows = computed(() => {
 })
 const sourceLabels: Record<string, string> = {
   hardcoded_rule: '硬编码规则', clinical_text: '病历原文', knowledge_base: '本地知识库',
-  web_search: '网络检索', history: '既往病历', text_model: '文本模型',
+  web_search: '网络检索', history: '既往病历', imaging: '影像证据', text_model: '文本模型',
 }
 const relationLabels: Record<string, string> = {
   derived_from: '规则推导', supported_by: '原文支持', retrieved_from: '检索命中',
@@ -158,11 +160,31 @@ async function loadRecall() {
     const result = await getReasonablenessRecall(run.value.id)
     if (version !== requestVersion) return
     recall.value = result
+    if (recallOpen.value) {
+      await nextTick()
+      recallGraph.value?.resetView()
+    }
   } catch (caught) {
     if (version === requestVersion) recallError.value = (caught as Error).message
   } finally {
     recallBusy.value = false
   }
+}
+
+async function toggleRecall() {
+  recallOpen.value = !recallOpen.value
+  if (recallOpen.value) {
+    await nextTick()
+    recallGraph.value?.resetView()
+  }
+}
+function expandRecall() { recallGraph.value?.expandAll() }
+function collapseRecall() { recallGraph.value?.collapseAll() }
+function openGraphPage() {
+  if (!run.value?.id) return
+  const url = new URL('/graph', window.location.origin)
+  url.searchParams.set('run', run.value.id)
+  window.location.assign(url.toString())
 }
 
 async function decide(item: ReasonablenessFinding, status: string) {
@@ -310,7 +332,8 @@ defineExpose({ execute, focusFinding })
       <div v-if="run" class="reason-provenance">
         <p><strong>数据来源</strong>：审查发现 {{ run.findings.length }} 条
           （硬编码规则 {{ ruleCount }}<template v-if="gateCount">，检索阈值规则 {{ gateCount }}</template>）；
-          指南依据 {{ run.guidelines.length }} 条（本地知识库 {{ localCount }}，网络检索 {{ webCount }}{{ run.provenance?.web_search_enabled === false ? '（未启用）' : '' }}）。</p>
+          指南依据 {{ run.guidelines.length }} 条（本地知识库 {{ localCount }}，网络检索 {{ webCount }}{{ run.provenance?.web_search_enabled === false ? '（未启用）' : '' }}）；
+          已确认影像 {{ run.provenance?.imaging_sources ?? run.imaging_evidence?.length ?? 0 }} 条。</p>
         <p class="muted">文本模型 {{ run.model_id || '未使用' }} 仅用于病史整合与术语抽取，不生成审查结论。
           知识库相似度为 RRF 融合相关度（阈值 {{ kbThreshold }}）；网络检索{{ run.provenance?.web_search_enabled === false ? '（未启用）' : '' }}为向量余弦（阈值 {{ webThreshold ?? '—' }}）。</p>
         <p class="muted">指南依据选择：{{ selectionLabel }}<template v-if="run.selection?.duration_ms"> · {{ run.selection.duration_ms }}ms</template></p>
@@ -321,6 +344,9 @@ defineExpose({ execute, focusFinding })
           <span class="reason-bar"><span :style="{ width: f.score + '%' }" :class="f.score < 60 ? 'low' : f.score < 85 ? 'mid' : 'high'"></span></span>
           <span class="reason-factor-score">{{ f.score }}</span>
         </div>
+        <p v-if="run.factor_scores.some(f => f.reason.includes('直接判 0 分'))" class="muted">
+          存在诊断—查体—影像或既往—本次不一致，按一票否决计 0 分。
+        </p>
       </div>
 
 
@@ -369,6 +395,23 @@ defineExpose({ execute, focusFinding })
           </div>
         </article>
       </div>
+    </section>
+
+    <!-- 已确认影像证据 -->
+    <section v-if="run?.imaging_evidence?.length" class="history-timeline">
+      <div class="section-heading"><h3>影像证据</h3>
+        <span class="badge badge-neutral">{{ run.imaging_evidence.length }} 条已确认</span></div>
+      <article v-for="item in run.imaging_evidence" :key="item.id" class="history-evidence-item">
+        <div class="reason-guideline-head">
+          <span class="badge badge-blue">{{ (item.kind || '影像').toUpperCase() }}</span>
+          <span v-if="item.degraded || item.quality === 'poor' || item.quality === 'unusable'" class="badge badge-amber">降级/低质量</span>
+          <span class="badge badge-neutral">{{ item.model_id || '模型未记录' }}</span>
+          <span class="badge badge-neutral">{{ new Date(item.created_at * 1000).toLocaleString('zh-CN') }}</span>
+          <span v-if="item.sha256" class="badge badge-neutral">SHA {{ item.sha256.slice(0, 10) }}</span>
+        </div>
+        <p class="muted"><strong>印象：</strong>{{ item.impression || '未记录' }}</p>
+        <p v-if="item.findings" class="muted"><strong>所见：</strong>{{ item.findings }}</p>
+      </article>
     </section>
 
     <!-- 既往时间线与历史召回 -->
@@ -431,19 +474,30 @@ defineExpose({ execute, focusFinding })
       <p v-else class="muted">暂无证据链，运行审查后生成。</p>
     </section>
 
-    <!-- 召回链路 · 图形 -->
-    <section class="reason-graph">
-      <div class="section-heading"><h3>召回链路 · 图形</h3>
+    <!-- 召回链路 · 知识图谱 -->
+    <section class="reason-graph recall-section">
+      <div class="section-heading recall-heading">
+        <button type="button" class="section-toggle" :aria-expanded="recallOpen"
+          aria-label="展开或收起召回链路知识图谱" @click="toggleRecall">
+          <span :class="{ open: recallOpen }">▸</span>
+        </button>
+        <h3>召回链路 · 知识图谱</h3>
         <span v-if="recall" class="badge badge-neutral">{{ recall.queries.length }} 条查询</span>
         <div class="graph-actions">
+          <button class="text-button graph-page-button" :disabled="!run" title="在当前窗口打开全屏知识图谱"
+            @click="openGraphPage">一键展开图谱</button>
+          <button class="text-button" :disabled="!recall" @click="expandRecall">全部展开</button>
+          <button class="text-button" :disabled="!recall" @click="collapseRecall">全部收起</button>
           <button class="text-button" :disabled="!run || recallBusy" @click="loadRecall">
             {{ recallBusy ? '查询中…' : (recall ? '刷新链路' : '查询链路') }}
           </button>
         </div>
       </div>
-      <p v-if="recallError" class="reason-error" role="alert">{{ recallError }}</p>
-      <RecallChainGraph v-if="recall" :chain="recall" />
-      <p v-else class="muted">运行审查后查询召回链路：病名 → 查询 → 命中子块 → 父块。</p>
+      <div v-show="recallOpen" class="recall-body">
+        <p v-if="recallError" class="reason-error" role="alert">{{ recallError }}</p>
+        <RecallChainGraph ref="recallGraph" v-if="recall" :chain="recall" />
+        <p v-else class="muted">运行审查后查询召回链路：病名 → 查询 → 命中子块 → 父块。</p>
+      </div>
     </section>
     </details>
   </div>
@@ -498,7 +552,19 @@ defineExpose({ execute, focusFinding })
 .reason-provenance { margin: 8px 0; padding: 8px 10px; border-radius: 6px; background: #f5f8ff; font-size: 12px; line-height: 1.6; }
 .reason-provenance p { margin: 0 0 4px; }
 .reason-graph { border: 1px solid var(--line, #e3e3e3); border-radius: 8px; padding: 8px 10px; }
-.graph-actions { display: flex; gap: 8px; margin-left: auto; }
+.graph-actions { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
+.recall-heading { flex-wrap: wrap; align-items: center; }
+.recall-heading h3 { margin: 0; }
+.recall-body { display: flex; flex-direction: column; gap: 8px; }
+.section-toggle {
+  width: 20px; height: 20px; padding: 0; border: 0; background: transparent;
+  color: #6b7480; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
+}
+.section-toggle span { display: inline-block; font-size: 13px; line-height: 1; transition: transform .15s ease; }
+.section-toggle span.open { transform: rotate(90deg); }
+.section-toggle:hover { color: var(--blue); }
+.graph-page-button { color: #2455f5; font-weight: 600; }
 .graph-list { max-height: 420px; overflow: auto; border-top: 1px dashed #e3e7ed; margin-top: 6px; padding-top: 4px; }
 .graph-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px; padding-top: 2px; padding-bottom: 2px;
   border-left: 1px dotted #dfe4ea; margin-left: 2px; line-height: 1.5; font-size: 12px; }
@@ -509,6 +575,7 @@ defineExpose({ execute, focusFinding })
 .graph-label { font-weight: 600; }
 .type-finding { color: #b03a2e; } .type-rule { color: #5d6d7e; } .type-evidence { color: #2e6da4; }
 .type-guideline { color: #8a6d3b; } .type-term { color: #1e8449; } .type-history { color: #7d3c98; }
+.type-imaging { color: #0f766e; }
 .type-conclusion { color: #1f2d3d; } .type-query { color: #4a5568; }
 .graph-detail { flex-basis: 100%; margin-left: 24px; color: #6b7480; font-size: 11px; }
 .reason-noev { color: #8a6d3b; background: #fdf3d7; border-radius: 6px; padding: 6px 8px; font-size: 12px; }

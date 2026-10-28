@@ -28,11 +28,15 @@ const emit = defineEmits<{
   selectDocument: [type: string]
   openVersions: []
   openPreferences: []
+  toggle: []
 }>()
 </script>
 
 <template>
-  <aside class="patient-navigation" aria-label="患者与病历目录">
+  <aside id="patient-navigation" class="patient-navigation" aria-label="患者与病历目录">
+    <button type="button" class="sidebar-collapse" title="收起患者导航" aria-label="收起患者导航" @click="emit('toggle')">
+      <Icon name="chevron-left" />
+    </button>
     <div class="panel-title">患者导航<span>授权患者 · {{ total }} 人</span></div>
     <form class="patient-search" @submit.prevent="emit('search')">
       <input v-model="query" aria-label="检索姓名、住院号或床位" placeholder="姓名 / 住院号 / 床位" maxlength="80"
@@ -67,3 +71,16 @@ const emit = defineEmits<{
     </div>
   </aside>
 </template>
+
+<style scoped>
+.patient-navigation { position: relative; }
+.patient-navigation .panel-title { padding-right: 38px; }
+.sidebar-collapse {
+  position: absolute; z-index: 3; top: 7px; right: 6px; width: 24px; height: 24px; padding: 0;
+  display: flex; align-items: center; justify-content: center;
+  border: 1px solid #c7d6ea; border-radius: 6px; background: #fff; color: #5c7192; cursor: pointer;
+}
+.sidebar-collapse:hover { color: #1950f5; border-color: #aebfe0; background: #f3f7ff; }
+.sidebar-collapse svg { width: 14px; height: 14px; }
+@media (max-width: 950px) { .sidebar-collapse { display: none; } }
+</style>
