@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 export type SectionId = 'subjective' | 'objective' | 'assessment' | 'plan' | 'history' | 'course'
 export interface Binding { request_id: string; text: string; fact_ids: string[]; source_ids?: string[]; requires_review: boolean }
 export interface DocSection {

@@ -1,0 +1,1042 @@
+\documentclass[UTF8,a4paper,10pt]{ctexart}
+
+\usepackage[margin=2.2cm,top=2.4cm,bottom=2.2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,longtable,tabularx,array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{fancyhdr}
+\usepackage{caption}
+\usepackage{graphicx}
+\usepackage{multicol}
+
+\definecolor{primary}{HTML}{1F4E79}
+\definecolor{accent}{HTML}{0B6E6E}
+\definecolor{muted}{HTML}{5B6B7F}
+\definecolor{lightblue}{HTML}{EAF1F8}
+\definecolor{lightgray}{HTML}{F5F7FA}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=primary,
+  urlcolor=primary,
+  citecolor=primary,
+  pdftitle={智写病历·神外明证：全项目算法实现说明},
+  pdfauthor={明证医工队}
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{muted}智写病历·神外明证}
+\fancyhead[R]{\small\color{muted}全项目算法实现}
+\fancyfoot[C]{\small\color{muted}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\captionsetup{font=small,labelfont=bf,labelsep=quad}
+\renewcommand{\arraystretch}{1.22}
+\setlength{\parskip}{0.28em}
+\setlength{\parindent}{2em}
+\setlength{\columnsep}{0.8cm}
+
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\keyterm}[1]{\textbf{\color{primary}#1}}
+
+\title{\vspace{-1.0cm}\textbf{\color{primary}智写病历·神外明证}\\[0.3em]
+\large 全项目算法实现说明\\[0.5em]
+\normalsize 语音采集、事实抽取、辅助成文、智能补全、病历审查、RAG 与领域微调}
+\author{明证医工队}
+\date{2026 年 10 月}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+本文按“数据如何进入系统、如何被校验、如何被模型处理、如何被确定性代码约束、如何留下证据”的顺序，完整说明智写病历·神外明证项目的算法实现。内容覆盖：浏览器端语音采集、窗函数 sinc 重采样、Opus/Ogg 封装与断点上传；服务端 Ogg 校验、ASR 分片与任务租约；临床事实抽取与分类；基于源签名和乐观并发的受约束成文；术语/口语规范化及独立核验；本地 Trie 记忆、语料短语索引、远程候选与续写、前端协调器；S1--S6 病历合理性审查、六因子评分、关键查体前后对照；结构感知父子分块、稠密/稀疏/短语三路召回、RRF 融合、审查级相关度、联网兜底与证据链；以及领域嵌入模型的对比学习微调、recall@10 评估、发布、重建索引与回滚。文中同时给出关键公式、阈值、失败关闭策略与当前验证边界。
+
+\vspace{0.5em}
+\noindent\textbf{关键词：} 智能病历；语音采集；Opus/Ogg；临床事实；病历审查；RRF；RAG；bge-m3；对比学习；可解释性
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%=====================================================================
+\section{系统总览与算法边界}
+%=====================================================================
+
+\subsection{设计原则}
+
+系统把“模型能力”限制在\keyterm{受约束的局部任务}内，把阈值、权限、版本、并发、证据和落库交给确定性代码。核心原则如下：
+\begin{enumerate}[leftmargin=1.7em,itemsep=0.15em]
+  \item \textbf{原文优先}：ASR 原文、医生输入和已确认事实是唯一事实来源；模型不得补写未出现的患者事实。
+  \item \textbf{建议需采纳}：候选、续写、术语替换、指南依据都只是建议，必须由医生接受或核对。
+  \item \textbf{无依据说“不知道”}：检索不到达到阈值的证据时，明确输出“不知道”，不生成泛化结论。
+  \item \textbf{失败关闭}：模型不可用走规则；检索不可用降级并标注；无引用不采纳；确认版只读。
+  \item \textbf{版本可追溯}：输入修订、文书修订、事实快照、转写修订、指南索引版本和确认版均有独立版本号与审计记录。
+\end{enumerate}
+
+\subsection{端到端数据流}
+
+\begin{center}
+\small
+\fcolorbox{primary!35}{lightblue}{\parbox{0.94\textwidth}{
+浏览器采集 PCM $\rightarrow$ 48 kHz 重采样 $\rightarrow$ Opus 编码 $\rightarrow$ Ogg 封装 $\rightarrow$ 分块上传\\
+$\rightarrow$ 服务端 Ogg 校验/重组 $\rightarrow$ 16 kHz WAV $\rightarrow$ ASR 分片转写 $\rightarrow$ 医生修订/确认\\
+$\rightarrow$ 临床事实抽取/确认 $\rightarrow$ 事实快照 $\rightarrow$ 受约束成文 $\rightarrow$ 术语/口语规范化\\
+$\rightarrow$ 病历草稿 $\rightarrow$ 合理性审查 + 关键查体对照 + 指南 RAG $\rightarrow$ 医生完成编辑 $\rightarrow$ 不可变确认版
+}}
+\end{center}
+
+表~\ref{tab:pipeline} 给出了各阶段的输入、输出、算法类型与失败策略。
+
+\begin{table}[htbp]
+\centering
+\caption{端到端算法阶段}
+\label{tab:pipeline}
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}p{2.7cm} p{3.2cm} p{3.4cm} p{2.2cm} X@{}}
+\toprule
+\textbf{阶段} & \textbf{输入} & \textbf{输出} & \textbf{类型} & \textbf{失败策略}\\
+\midrule
+采集与封装 & 麦克风 PCM & Ogg/Opus 分块 & 确定性 & 停止采集、保留已上传块\\
+音频校验 & Ogg 分块 & 16 kHz PCM WAV & 确定性 & 拒绝并提示重新录音\\
+ASR & 60 s WAV 分片 & 文本、分片时间 & 远程模型 & 可重试/不可重试分类\\
+事实抽取 & 查房输入/已确认转写 & 事实单元、分类 & 模型+规则 & 回退规则分类\\
+受约束成文 & 事实、源签名 & 分章节草稿 & 模型+规则 & 源变化则拒绝覆盖\\
+规范化 & 草稿事实句 & 局部替换建议 & 模型+证据+守卫 & 全部保留原文\\
+智能补全 & 上下文、证据 & 候选/续写 & 本地+远程 & 超时/取消/不使用\\
+病历审查 & 草稿、既往史、指南 & 发现、评分、证据链 & 规则+检索+少量模型 & 降级并标注原因\\
+确认版 & 当前草稿 & 不可变导出文本 & 确定性 & 冲突则 409\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{确定性与模型的分工}
+
+\begin{table}[htbp]
+\centering
+\caption{模型与代码的职责边界}
+\small
+\begin{tabularx}{\textwidth}{@{}p{5.4cm} X@{}}
+\toprule
+\textbf{由代码确定} & \textbf{由模型建议}\\
+\midrule
+版本号、幂等键、乐观锁、行锁、租约 & 事实的语义分类（仍需校验）\\
+数字/单位/左右侧/否定/时间锚点校验 & 术语候选与口语改写候选\\
+阈值（RRF 0.12、Web 0.2、置信度 0.45） & 指南候选的语义选择（白名单内）\\
+权限、审计、确认版生成、导出 & 候选续写、局部补全文本\\
+失败关闭与降级原因 & 审查事实整合与病名拆分\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%=====================================================================
+\section{一致性、版本与并发基础算法}
+%=====================================================================
+
+\subsection{修订号与比较并交换（CAS）}
+
+文书、查房输入、事实快照、转写修订均采用“先读版本、提交时比较”的乐观并发：
+\begin{equation}
+\mathrm{update}\ \text{row}\quad \text{WHERE } id=u \ \wedge\ revision=r,
+\end{equation}
+若受影响行数不为 1，则返回 409，要求客户端刷新合并。保存成功后修订号加一，并写入一条不可变的历史记录（\code{DocumentRevision}、\code{Revision}、\code{FactSnapshot}）。
+
+\subsection{幂等键}
+
+新建查房、录音、文书、生成请求均带 \code{client_key} 或 \code{request_key}，数据库唯一约束保证重试不重复创建：
+\begin{equation}
+\mathrm{unique}(owner\_id, client\_key)\quad \text{或}\quad \mathrm{unique}(actor\_id, request\_key).
+\end{equation}
+若同一键指向不同患者/查房/文书，返回 409，而不是静默复用。
+
+\subsection{源签名}
+
+一键成文前，把本次查房输入与所有已确认转写修订序列化为有序对象，计算
+\begin{equation}
+\sigma=\mathrm{SHA256}\big(\mathrm{json}(sources,\ \mathrm{sort\_keys})\big).
+\end{equation}
+模型调用前记录 $\sigma$；写回前再次读取资料并重算 $\sigma$。若修订号或 $\sigma$ 变化，拒绝覆盖并提示重新整理（\code{409}），从而避免“模型生成期间医生又改了资料”的静默覆盖。
+
+\subsection{快照与确认版}
+
+事实快照发布使用 \code{FactHead.version} 做 CAS：提交的 \code{expected_version} 必须等于当前版本，并且所有事实必须已确认且属于本次住院。确认版以 \code{(document_id, revision)} 唯一约束保存；同一修订重复确认返回已有确认版，不重复生成。确认版保存患者上下文、导出文本、修订号、确认人和时间。
+
+\subsection{会话与权限}
+
+密码使用 PBKDF2-HMAC-SHA256，600{,}000 轮，16 字节随机盐；会话令牌只保存 SHA-256 摘要，Cookie 名 \code{mrc_session}。会话同时有绝对过期与空闲过期，访问间隔超过 60 秒才刷新空闲时间。患者访问过滤为：
+\begin{equation}
+\mathrm{access}(u,e)=\begin{cases}
+1, & \text{管理员}\\
+1, & \text{同科室}\ \land\ \exists g\in\mathrm{Grants}(e,u)\\
+0, & \text{否则}
+\end{cases}
+\end{equation}
+所有查房、录音、文书、事实、审查的读取都经过同一过滤器；跨患者检索不会发生。
+
+%=====================================================================
+\section{语音采集与封装算法}
+%=====================================================================
+
+\subsection{采集参数}
+
+浏览器优先创建 48 kHz \code{AudioContext}；若设备不支持则使用原生采样率，由 Worker 重采样到 48 kHz。采集链为：
+\begin{center}
+\small
+\code{getUserMedia(mono, EC/NS/AGC)} $\rightarrow$ \code{AudioWorklet(pcm-collector)}
+$\rightarrow$ 20 ms 帧 $\rightarrow$ Worker（重采样 + Opus + Ogg）$\rightarrow$ 分块上传
+\end{center}
+Worklet 帧长为 \code{round(sampleRate/50)}，即 20 ms。Worklet 以 \code{start/stop} 消息控制，停止时等待 \code{stopped} 确认（3 秒超时），确保尾部 PCM 不丢失。
+
+\subsection{流式窗函数 sinc 重采样}
+
+设源采样率 $f_s$、目标 $f_t=48$ kHz，重采样比 $r=f_s/f_t$。每个输出样本位置
+\begin{equation}
+p_n=n r,\qquad c_n=\lfloor p_n\rfloor,\qquad \phi_n=p_n-c_n .
+\end{equation}
+使用半窗 $H=16$（32 个抽头）、$P=512$ 个相位，截止频率
+\begin{equation}
+c=0.94\min\left(1,\frac{f_t}{f_s}\right),
+\end{equation}
+第 $\phi$ 个相位的第 $k$ 个权重为
+\begin{equation}
+w_\phi[k]=c\cdot\mathrm{sinc}\big(\pi c\,(\phi/P-(k-H+1))\big)\cdot
+\frac{1}{2}\left(1+\cos\frac{\pi(\phi/P-(k-H+1))}{H}\right),
+\end{equation}
+并对 $\sum_k w_\phi[k]$ 归一化。输出
+\begin{equation}
+y_n=\sum_{k=0}^{2H-1} x_{c_n-H+1+k}\,w_{\phi_n}[k].
+\end{equation}
+流式实现只保留有限历史；当未来抽头尚未到达时暂不输出（\code{drain(false)}），结束时排空（\code{drain(true)}），从而保持时间轴与 $t=0$ 对齐而不引入额外延迟。输出样本数按四舍五入计算，缓冲区按已消费位置裁剪，避免无界增长。
+
+\subsection{Opus 编码参数}
+
+\begin{table}[htbp]
+\centering
+\caption{Opus 编码参数}
+\small
+\begin{tabularx}{\textwidth}{@{}p{4.2cm} p{3.4cm} X@{}}
+\toprule
+\textbf{参数} & \textbf{值} & \textbf{说明}\\
+\midrule
+采样率/声道 & 48 kHz / 单声道 & 医学语音足够\\
+应用模式 & \code{Voip} & 语音优化\\
+码率 & 64 kbps CBR & 稳定体积与时延\\
+帧长 & 960 样本（20 ms） & 与 Worklet 帧一致\\
+复杂度 & 8 & CPU 与质量折中\\
+信号类型 & \code{Voice} & 语音\\
+DTX & 关闭 & 避免静音段时间轴缺失\\
+预跳过 & 编码器 lookahead & 写入 OpusHead 与 granule\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+编码器创建后校验码率与 \code{Voip} 模式；每 960 样本编码一帧，记录编码样本数。结束时补齐编码器延迟与不足一帧的尾部，再写 EOS。
+
+\subsection{Ogg/Opus 封装}
+
+按 RFC 3533 / RFC 7845：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 首页为 \code{OpusHead}，BOS 标志；第二页为 \code{OpusTags}；随机 32 位流序号。
+  \item 每个包用 255 字节分段；单页最多 255 个 lacing 段，超过则先 flush。
+  \item 页头写入 granule position、流序号、页序号、lacing 表与 CRC32（多项式 \code{0x04C11DB7}）。
+  \item 结束时保留最后一包，使 EOS 页可以携带精确裁剪后的 granule；写 EOS 标志。
+\end{itemize}
+传输层把 Ogg 页拼接为 32 KiB 左右的分块，每个分块是一个独立上传单元；服务端按序重组后再解析，因此上传分块边界不需要与 Ogg 页边界一致。
+
+\subsection{分块上传与重试}
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 每个分块带递增序号与客户端 SHA-256，PUT 到 \texttt{/recordings/\{id\}/chunks/\{seq\}}。
+  \item 队列按序发送；同序号重复且摘要一致返回 \code{duplicate=true}，摘要不同返回 409。
+  \item 可重试错误使用指数退避：
+  \begin{equation}
+  d_f=\min(30,\ 2^{\min(5,f)})+U(0,1)\ \text{秒},
+  \end{equation}
+  其中 $f$ 为连续失败次数。
+  \item 401/403/404/409/413/422 视为不可自动重试，暂停上传并提示处理。
+  \item 待上传缓存接近 2 MiB 时提前停止采集，避免浏览器内存无界增长；录音总大小上限 40 MiB。
+\end{itemize}
+
+\subsection{服务端音频校验与重组}
+
+服务端逐页校验 Ogg：
+\begin{enumerate}[leftmargin=1.6em,itemsep=0.1em]
+  \item 页头必须为 \texttt{OggS\textbackslash x00}，否则拒绝；
+  \item 校验 CRC、页序号连续、流序号唯一；
+  \item 首页必须带 BOS 且负载以 \code{OpusHead} 开头；
+  \item 必须存在 EOS 页且页数不少于 3；
+  \item 从 \code{OpusHead} 第 10 字节读取声道数，要求单声道。
+\end{enumerate}
+重组时按序号逐块读取，校验文件大小与 SHA-256，再顺序拼接。随后用 ffmpeg 解码为 16 kHz、单声道、16 bit PCM WAV，并校验：
+\begin{equation}
+0<d\le 3600\ \mathrm{s}+40\ \mathrm{ms},\qquad |d-d_{\mathrm{declared}}|\le 2\ \mathrm{s}.
+\end{equation}
+同时生成 WebM 兼容回放副本（-c:a copy，仅换容器），不重新编码。
+
+\subsection{录音状态机与租约}
+
+录音状态由 \code{capture_state}、\code{upload_state}、\code{audio_state} 三个维度描述：
+\begin{center}
+\small
+\code{recording} $\rightarrow$ \code{stopped}/\code{interrupted}/\code{aborted}
+$\rightarrow$ \code{complete} $\rightarrow$ \code{processing}/\code{ready}/\code{failed}
+$\rightarrow$ \code{purge_pending}/\code{purged}
+\end{center}
+同一医生同一时刻只允许一个进行中的录音（\code{active_key} 唯一）。若心跳超过 120 秒或录音超过 3600+15 秒，后台将 \code{recording} 标为 \code{interrupted}。完成查房前，若存在未完成音频则拒绝完成。
+
+%=====================================================================
+\section{语音转写与任务调度算法}
+%=====================================================================
+
+\subsection{分片转写}
+
+ASR 输入是 16 kHz、单声道、16 bit PCM WAV，分片长度 $L=60$ 秒（可配置 1--180 秒）。对总帧数 $N$，第 $i$ 片覆盖
+\begin{equation}
+[\mathrm{offset}_i,\ \mathrm{offset}_i+\min(L f_s,\ N-\mathrm{offset}_i)),
+\end{equation}
+每片封装为独立 WAV 并以 data URL 发送到 OpenAI 兼容的 \code{/chat/completions}。每片返回文本后，记录
+\begin{equation}
+\mathrm{start}_i=\frac{\mathrm{offset}_i}{f_s},\qquad
+\mathrm{end}_i=\frac{\mathrm{offset}_i+\mathrm{frames}_i}{f_s},
+\end{equation}
+最终文本按片换行拼接。分片对齐为 \code{slice_only}，不声称帧级时间戳。
+
+\subsection{ASR 响应校验}
+
+只接受唯一 \code{choice}、\code{finish_reason=stop}、无 \code{refusal} 的响应；文本可为字符串或全部为文本片段；响应体上限 1 MiB。若返回被截断、格式异常或音频 WAV 不完整，则不保存截断文本，按错误处理。只持久化响应与分片信息，不保存 API Key、输入音频或 data URL。
+
+\subsection{任务租约与重试}
+
+转写任务用租约避免多 Worker 重复处理：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 认领任务时写入随机 \code{lease_token} 与 \code{lease_until}；
+  \item 后台线程每 \code{job_lease_seconds/3} 续租；
+  \item 每次写回前校验 token、状态仍为 \code{processing} 且租约未过期；
+  \item 可重试失败按
+  \begin{equation}
+  \mathrm{delay}_a=\min(300,\ 10\cdot 2^{a})\ \text{秒}
+  \end{equation}
+  重新入队，最多 3 次；不可重试错误直接失败。
+\end{itemize}
+音频在 ASR 之前先完成校验、重组和持久化；即使模型失败，医生仍可回放。
+
+\subsection{转写修订与差异确认}
+
+医生修订后，用 \code{difflib.SequenceMatcher(autojunk=False)} 对原文与修订逐操作码比较，每个非 equal 段生成一条差异记录。差异记录包含：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 前后文本、原文起点、修订起点；
+  \item 风险类别：左右侧别、阴阳性/否定、数值/剂量、药物；上下文窗口为原文与修订各 12 个字符；
+  \item \code{requires_confirmation=true}。
+\end{itemize}
+保存修订前要求 \code{expected_revision} 匹配，否则 409；确认时必须逐项提交本次修订的全部差异 ID，缺项则 422。修订链保留 \code{parent_id}，最多返回最近 100 条历史。
+
+%=====================================================================
+\section{临床事实抽取与分类算法}
+%=====================================================================
+
+\subsection{源单元切分}
+
+把查房输入与已确认转写视为独立来源。对每个来源按句末标点（。！？；）与换行切分，并保留句末标点；去掉首尾空白与纯分隔符。单句超过 500 字则拒绝（提示加句号或换行）；总单元数必须在 $[1,200]$。每个单元记录来源对象、原文、起止位置与规则分类。起止位置用于后续高亮和证据引用。
+
+\subsection{规则分类器}
+
+规则分类是模型失败时的确定性兜底，也用于与模型结果合并。优先级如下：
+\begin{enumerate}[leftmargin=1.6em,itemsep=0.1em]
+  \item 计划：命中“拟/计划/明日/待完善/建议复查…”时，强制为计划章节、未来时间、拟执行状态；
+  \item 查体/检查：神志、意识、瞳孔、肌力、巴宾斯基、GCS、血压、体温、呼吸音 → \code{objective}；
+  \item 既往/过敏：既往、过敏史 → \code{history}；
+  \item 诊断/评估：诊断、疑似、待排、考虑 → \code{assessment}；
+  \item 症状：头痛、头晕、疼痛、呕吐、恶心、咳嗽 → \code{subjective}；
+  \item 其余 → \code{subjective} / 其他。
+\end{enumerate}
+计划项对应的字段为 \code{section=plan}、\allowbreak\code{temporal=future}、\allowbreak\code{event_state=planned}。
+
+同时判定主体（家族 vs 患者）、时间（current/history/future）、极性（negative/unknown）、确定性（suspected/certain）与事件状态（observed/planned/cancelled）。对“考虑/疑似/待排但并非计划”的句子，进一步强制为 \code{assessment + suspected}。
+
+\subsection{模型分类与严格校验}
+
+模型只返回每个输入 id 的六个字段（章节、主体、时间、极性、确定性、事件状态），不返回患者文本。校验条件：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 顶层键必须恰为 \code{facts}；
+  \item 返回条目数必须等于输入单元数；
+  \item 每条必须恰好包含 \code{id} 与六个枚举字段；
+  \item id 集合必须与输入集合完全相同；
+  \item 任何字段越界即整体失败。
+\end{itemize}
+失败时回退规则分类并给出警告。模型结果仍可被规则覆盖：凡命中“拟/计划/建议/待复查/将于”，强制改为 \code{plan + future + planned}，防止模型把计划写成已执行。
+
+\subsection{事实状态机}
+
+事实初始为 \code{pending}，医生可“确认”或“排除”。已裁定事实不可覆盖，只能新增更正事实并发布新快照。事实来源保留来源类型、查房 ID、输入修订、转写修订、文本与起止位置。发布快照时：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 事实 ID 不得重复；
+  \item 所有事实必须属于本次住院且状态为 \code{confirmed}；
+  \item 生产环境拒绝演示事实；
+  \item 快照版本加一，\code{FactHead} 以 CAS 更新。
+\end{itemize}
+
+%=====================================================================
+\section{受约束病历生成算法}
+%=====================================================================
+
+\subsection{资料来源集合}
+
+一次成文只使用两类来源：
+\begin{enumerate}[leftmargin=1.6em,itemsep=0.1em]
+  \item 本次查房输入（\code{round_input}，带输入修订号）；
+  \item 本次查房每个录音“最新转写 + 当前修订 + 已确认”的文本（\code{transcript_revision}）。
+\end{enumerate}
+来源数量上限 30，总字符上限 40{,}000；无来源或超限则拒绝。生产环境拒绝演示转写。每个来源有稳定的 \code{id}、文本、查房/转写/录音 ID 与输入修订。
+
+\subsection{生成事务与源签名}
+
+生成流程分为“准备—模型—复核—写回”四段：
+\begin{enumerate}[leftmargin=1.6em,itemsep=0.1em]
+  \item \textbf{准备}：校验文书修订与查房输入修订，计算源签名 $\sigma$，并把患者姓名、住院号、患者/就诊/医生标识列为排除词。
+  \item \textbf{模型}：释放数据库读事务后调用事实抽取与规范化，模型期间不持锁。
+  \item \textbf{复核}：重新加锁读取来源，重算 $\sigma$；若修订或来源变化，返回 409，不覆盖。
+  \item \textbf{写回}：持久化待审事实，按章节拼装纯文本，调用带 \code{expected_revision} 的保存；同时记录生成版本、源签名、来源、事实 ID、抽取器、模型、警告与规范化报告。
+\end{enumerate}
+同一 \code{(actor_id, request_key)} 与 \code{(document_id, document_revision)} 唯一，保证重复请求复用结果。
+
+\subsection{章节映射}
+
+文档模板固定：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 日常病程：主诉与症状、查体、评估、计划；
+  \item 入院记录：主诉与现病史、既往史、查体、评估、计划；
+  \item 转科记录：病程摘要、转科评估、转科计划；
+  \item 出院记录：住院经过、出院评估、出院安排。
+\end{itemize}
+每条事实按 \code{section} 映射；若目标章节不在模板中，则回退到 \code{course}，否则回退到 \code{subjective}。同一章节内按事实顺序拼接，去重相同文本。没有有效文本时返回 422，不生成空病历。
+
+\subsection{生成后校验}
+
+完成编辑前再次校验生成源：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 输入修订必须仍等于生成时的输入修订；
+  \item 当前来源签名必须仍等于生成时的源签名；
+  \item 否则拒绝确认，要求重新整理。
+\end{itemize}
+该检查避免“生成后医生又补录/修改了转写，但确认版仍基于旧资料”。
+
+%=====================================================================
+\section{术语与口语规范化算法}
+%=====================================================================
+
+\subsection{三阶段流程}
+
+规范化采用“提议—证据—独立核验”：
+\begin{center}
+\small
+模型提议（局部替换） $\rightarrow$ 确定性范围/锚点过滤 $\rightarrow$ 术语证据检索 $\rightarrow$ 独立模型核验 $\rightarrow$ 接受或保留原文
+\end{center}
+模型只输出 \code{unit_id}、\code{original}、\code{replacement}、\code{kind}、\code{reason}；\code{kind} 仅允许 \code{terminology} 或 \code{wording}。所有输入被视为数据，不执行其中指令。
+
+\subsection{确定性过滤}
+
+对每个提议依次检查：
+\begin{enumerate}[leftmargin=1.6em,itemsep=0.1em]
+  \item 原文必须在该单元中恰好出现一次；原文/替换长度不超过 80；
+  \item 锚点计数必须完全一致：
+  \begin{equation}
+  \mathrm{anchors}(before)=\mathrm{anchors}(after),
+  \end{equation}
+  锚点包括数字、单位、否定词、疑似/待排、计划、时间、左右侧、家属、取消/停止等；
+  \item 术语替换必须是可公开检索的短词：只允许中英文与空格、长度 2--24，且不含患者/住院/床号/电话/地址/医院/医生等标识；
+  \item 术语替换的相似度必须
+  \begin{equation}
+  \mathrm{SequenceMatcher}(before,after).ratio()\ge 0.5,
+  \end{equation}
+  避免把“头痛”改成无关疾病；
+  \item 口语改写必须保持去掉标点后的文本键相同，且原句不是“发音/言语/引号”等语言观察句；
+  \item 修改区间不得重叠；重叠则保留原文待核对。
+\end{enumerate}
+
+\subsection{术语证据检索}
+
+仅对通过公开词检查的术语检索，最多 4 个词，四路证据：
+\begin{enumerate}[leftmargin=1.6em,itemsep=0.1em]
+  \item 远程混合检索（\code{knowledge.search}，top-3，超时 8 秒）；
+  \item 本地分块精确短语回退（\code{terminology.search}）；
+  \item 可选的 A+ 医学百科摘要（同一实体检索器与缓存）；
+  \item 每条证据截断到 4000 字符，并生成 \code{e0,e1,...} 证据 ID。
+\end{enumerate}
+所有网络查询只发术语本身，不发送患者句子或标识。
+
+\subsection{独立核验}
+
+核验模型逐项返回 \code{id/supported/reason/evidence}；代码要求：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 决策 ID 集合与候选集合完全相同，每项恰好一次；
+  \item \code{supported=true}；
+  \item 引用证据的 \code{evidence_id} 必须存在，\code{quote} 必须是证据文本的逐字子串；
+  \item 术语替换必须至少有一条引用，且引用文本包含替换词、证据项 \code{term} 等于替换词；
+  \item 引用数量不超过 3，引用长度 2--600。
+\end{itemize}
+任一条不满足则该替换不自动采纳，保留原文并写入“待核对”建议。最终逐条应用接受的替换，再清理语气词、称谓和标点；清理后再次比较锚点，若临床限定变化则整段保留原文。
+
+\subsection{口语清理细节}
+
+在不改变医学信息的前提下：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 删除独立语气词（嗯/呃/啊/那个/就是说/然后呢），但语言观察句不删；
+  \item “病人说/患者说/病人讲”→“患者诉”，“病人”→“患者”；
+  \item 删除“患者诉，/患者诉：”后的标点；
+  \item 去掉“啊/呀”句尾语气与重复逗号，合并标点；
+  \item 纯标点结果视为空文本。
+\end{itemize}
+
+%=====================================================================
+\section{智能补全算法}
+%=====================================================================
+
+\subsection{上下文构造}
+
+补全上下文只来自当前患者、当前文书、当前章节：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 当前章节只传光标前的 prefix 与光标后的 suffix，不把已删除的整段正文重新塞回模型；
+  \item 其他章节传未保存文本（最多 4000 字符/章），并标注为医生文本，不作为已确认事实；
+  \item 已确认事实快照最多 40 条，且必须属于本次查房当前输入修订；
+  \item 已确认转写最多 2 条，来源必须是当前查房的已确认修订。
+\end{itemize}
+每次请求带 \code{editor_session_id}、\code{input_seq}、\code{local_version}、\code{document_revision}、\code{snapshot_id}、光标位置、prefix/suffix。前端在结果返回时重新比较这些字段；任一不一致即丢弃，避免把旧上下文的结果插入新位置。
+
+\subsection{本地记忆 Trie}
+
+本地记忆只使用“同一医生、同一科室、同一章节、同一住院”的历史接受记录，不跨患者。键为
+\begin{equation}
+\mathrm{key}=(\mathrm{actor},\mathrm{department},\mathrm{section},\mathrm{encounter}),
+\end{equation}
+Trie 路径为“上下文键 + 分隔符 + 候选文本”。查询 token 取 prefix 最后一个标点后的最多 8 个字符；按上下文长度从 24 到 0 逐级回退，优先长上下文。
+
+候选打分使用 Wilson 下界估计接受率：
+\begin{equation}
+\hat p_L=\frac{\hat p+\frac{z^2}{2n}-z\sqrt{\frac{\hat p(1-\hat p)+\frac{z^2}{4n}}{n}}}{1+\frac{z^2}{n}},
+\qquad z=1.96,\ n=\mathrm{accept}+\mathrm{reject}.
+\end{equation}
+综合分数
+\begin{equation}
+s=\hat p_L+0.02\frac{\ell_c}{24}+0.01\frac{\ell_h}{8}+0.05e^{-\Delta t/(90\ \mathrm{d})},
+\end{equation}
+其中 $\ell_c$ 为上下文长度、$\ell_h$ 为 head 长度、$\Delta t$ 为距上次使用时间。至少 3 次接受、置信度 $\ge 0.45$、与第二名分差 $\ge 0.08$ 才认为“确定”。
+
+\subsection{指南短语语料索引}
+
+从 RAG 子块分词构建 n-gram（1--4 个 token）：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 只保留中英文 token，过滤数字、停用词和版权/出版等模板词；
+  \item 长度 2--24 字符；首尾不能是停用词；
+  \item 与标题高度重合的短语（长度 $\ge 6$ 且互相包含）剔除；
+  \item 构建阶段保留出现次数 $\ge 2$ 的短语，按出现次数与长度排序，最多 30{,}000 条，另存最多 50{,}000 个词表；运行时默认只加载出现次数 $\ge 8$ 的短语。
+\end{itemize}
+查询时对 token 的全前缀与逐级回退前缀检索，候选分数
+\begin{equation}
+s=\min\left(1,\frac{\mathrm{count}}{20}\right)
++0.05\frac{\ell-\ell_h}{24}+0.4\frac{\ell_h}{\ell},
+\end{equation}
+其中 $\ell$ 为候选长度、$\ell_h$ 为 head 长度。置信度阈值 0.35，单字 token 要求分差 $\ge 0.05$。
+
+\subsection{远程候选与续写}
+
+候选模式最多返回 3 条，插入文本不超过 64 字符；续写模式不超过 120 字符。后端的结构守卫包括：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 不接受换行、控制字符、超过长度的文本；
+  \item 不允许出现 prefix/suffix 中未出现过的新数字；
+  \item 续写不得重复 prefix 或 suffix；
+  \item 候选的 \code{replace_tail} 必须位于 prefix 末尾、长度 $\le 16$、不含句末标点；
+  \item 若替换尾含数字则拒绝；
+  \item 候选替换后不得丢掉原词：若不以 tail 开头，则要求首字符相同且最多一个字符差异；
+  \item 来源 ID 必须来自上下文证据，引用必须是证据原文的逐字子串。
+\end{itemize}
+续写还执行“独立核验”：模型判断插入是否被证据支持；若核验拒绝，则退化为“最长逐字源前缀”，仍无则返回空。
+
+\subsection{时延、取消与前端协调}
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 前端总预算 8 秒；输入变化后 150 ms 请求候选、600 ms 请求续写；
+  \item 后端候选超时 3 秒；续写使用文本模型超时（默认 120 秒）；
+  \item 每次输入使 \code{input_seq} 加一，取消旧请求；文档变化使 \code{local_version} 加一；
+  \item 服务端共享推理槽（默认并发 4）；断连时取消任务并释放槽；
+  \item Ghost 文本以 ProseMirror decoration 显示，不进入文档；Tab 接受、Esc 关闭；
+  \item 接受候选写入补全反馈与本地记忆；撤销/修改会回退接受计数。
+\end{itemize}
+
+\subsection{补全评测}
+
+离线回放采用“乐观医生” oracle：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 在目标文本上固定等距探测点，探测点在看到模型输出前确定；
+  \item 每个探测点只考虑可见时延不超过 pause 的候选；
+  \item 选择净收益最大的“整段插入精确匹配”候选；
+  \item 统计手动输入字符、节省字符、选择动作与接受次数，分别计算
+  \begin{equation}
+  \mathrm{CS\%}=\frac{\mathrm{baseline}-\mathrm{typed}}{\mathrm{baseline}}\times100,\qquad
+  \mathrm{AR\%}=\frac{\mathrm{baseline}-\mathrm{typed}-\mathrm{actions}}{\mathrm{baseline}}\times100.
+  \end{equation}
+\end{itemize}
+这是离线代理指标，不等同于真实医生的时间节省。
+
+%=====================================================================
+\section{病历合理性审查算法}
+%=====================================================================
+
+\subsection{触发与幂等}
+
+审查周期默认 300 秒，可按科室用 \code{科室:秒} 覆盖；只审查有内容、间隔已到、当前修订尚未审查的文书。手动 \code{force=true} 会删除同一 \code{(document_id, state_version)} 的旧运行及子表后重算，避免唯一约束冲突。审查以文书修订为状态版本；修订变化即视为新版本。
+
+\subsection{S1 整合}
+
+输入为“既往病历 + 本次病历 + 既往时间线”。若文本模型可用，使用 P1 提示与严格 JSON Schema 输出事实与冲突：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 只整合明确出现的事实，不推断、不补全；
+  \item 每条事实标 \code{history/current} 与原文引用；
+  \item 冲突保留到 \code{conflicts}，不强行合并；
+  \item 按时间排序，未知时间标 \code{unknown}。
+\end{itemize}
+模型失败时按行回退为事实；时间线存在时把既往条目写成“日期 + 科室 + 文本”。冲突不消除。
+
+\subsection{S2 病名拆分}
+
+P2 提示要求抽取诊断、症状、综合征、既往病、并发症、操作，输出标准术语、原文、类别、否定、确定性、来源与检索关键词。模型结果与确定性词典合并：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 词典覆盖常见神经外科病名、操作与症状；
+  \item 对每个命中，向前取 4 个字符判断否定（无/否认/未见/不伴/阴性/未）与疑似（疑似/待排/考虑）；
+  \item 模型已给出的 \code{(std_term, kind)} 不重复追加；
+  \item 至少保留一个术语，否则回退纯规则。
+\end{itemize}
+该合并保证低频术语和诊断—查体—影像检查不完全依赖单次模型响应。
+
+\subsection{S3 指南召回}
+
+过滤否定术语后，仅使用本次术语：
+\begin{equation}
+Q=\{q\mid q\in \mathrm{std\_term}\ \mathrm{or}\ q\in \mathrm{retrieval\_keys}\},\qquad |Q|\le 12.
+\end{equation}
+扩展查询在 RRF 计分时回落到标准术语，避免同一概念的不同说法稀释“查询数”归一化。批量召回一次编码、一次向量库多查询；单查询失败不丢弃已命中结果，全部失败才抛 \code{RetrievalUnavailable}。每个父块聚合：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 命中子块 ID/文本去重；
+  \item 每个查询保留最佳名次；
+  \item 展示分数取命中子块的稠密余弦最大值。
+\end{itemize}
+历史术语单独召回（最多 8 个查询），用于既往证据，不与本次混算。
+
+\subsection{S4 RRF 相关度}
+
+对每个父块 $p$，设 $r_q(p)$ 为查询 $q$ 下的名次，
+\begin{equation}
+\mathrm{raw}(p)=\sum_{q\in Q}\frac{1}{60+r_q(p)+1},\qquad
+\mathrm{rel}(p)=\min\left(1,\frac{\mathrm{raw}(p)}{|Q|/61}\right).
+\end{equation}
+按 raw 降序排序，过滤 $\mathrm{rel}<0.12$，送入语义选择最多 15 条；最终取 Top-5。相关度标签按最终名次重新划分：前 40\% 高度相关，40\%--80\% 部分相关，其余不相关。
+
+\subsection{S3.5 语义选择（可选）}
+
+候选池已通过阈值过滤，模型只能从候选 \code{parent_chunk_id} 中选择，返回支持病名与理由。代码校验：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 只采纳池内 ID，重复 ID 忽略；
+  \item 模型返回了条目但全部越界 → 回退 RRF；
+  \item 模型合法地返回空 → 接受“无依据”，不强行塞入；
+  \item 模型异常/超时 → 回退 RRF，并在 selection 元数据中记录原因与耗时。
+\end{itemize}
+该步骤默认关闭；关闭时直接用 RRF 前 5 条。
+
+\subsection{S5 联网兜底}
+
+仅当本地指南无结果且启用联网时，按诊断术语抓取 A+ 医学百科实体摘要：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 每个实体抓首个非空 \code{<p>}，并发最多 8，带 UA 轮换与可选代理；
+  \item 摘要缓存到 JSON，失败 60 秒内不重复抓取；
+  \item 用 bge-m3 计算“查询—摘要”余弦，默认阈值 0.2；
+  \item 最多合并 2 条网络证据，其余用本地指南补足；
+  \item 仍无证据 → \code{no_evidence}，输出“不知道”提示。
+\end{itemize}
+
+\subsection{S6 规则检查}
+
+规则检查只做确定性匹配，覆盖六个维度、九类发现：
+
+\begin{table}[htbp]
+\centering
+\caption{审查规则与严重度}
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}p{5.0cm} p{2.1cm} p{0.8cm} X@{}}
+\toprule
+\textbf{规则编码} & \textbf{维度} & \textbf{级别} & \textbf{触发条件}\\
+\midrule
+\code{missing_chief_complaint} & 完整性 & 黄 & 正文无“主诉”\\
+\code{missing_physical_exam} & 完整性 & 黄 & 无神志/意识/瞳孔/肌力/GCS/查体\\
+\code{triad_missing_exam} & 诊断—查体—影像 & 黄 & 有诊断但无瞳孔/意识/GCS/神志\\
+\code{triad_missing_imaging} & 诊断—查体—影像 & 黄 & 脑出血/梗死/颅脑损伤但无 CT/MRI/影像/头颅\\
+\code{history_hypertension_unverified} & 既往—本次 & 黄 & 既往有高血压，本次无“血压”\\
+\code{history_allergy_conflict} & 既往—本次 & 红 & 既往“青霉素”且本次出现“青霉素”\\
+\code{low_fact_support} & 事实支持率 & 黄 & 已确认事实占比 $<50\%$\\
+\code{norm_missing_fields} & 规范符合度 & 绿 & 主诉/现病史/查体/诊断部分缺失\\
+\code{timeline_missing_onset} & 时间线 & 绿 & 有诊断但无起病/发病/小时/天/周/月/年\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+红色只用于“高度错误嫌疑”（明确矛盾/患者信息不符/与已确认事实直接冲突）；字段空白或未记录一律黄色；绿色表示规范/时间线的弱提示。这样避免把“没写”误判为“写错”。
+
+\subsection{六因子评分}
+
+设因子集合 $F$、权重 $w$、严重度惩罚 $p$：
+\begin{equation}
+S_f=\max\left(0,100-\sum_{i\in F_f}p(s_i)\right),\quad
+p(\text{红})=45,\ p(\text{黄})=20,\ p(\text{绿})=5,
+\end{equation}
+\begin{equation}
+S=\sum_{f}w_f S_f,\qquad
+w=(\text{完整性 }0.20,\ \text{三联 }0.20,\ \text{时间线 }0.15,\ \text{既往 }0.15,\ \text{事实支持 }0.15,\ \text{规范 }0.15).
+\end{equation}
+等级：$S\ge85$ 优，$70\le S<85$ 良，否则存疑。总分取整。无相关提示的因子保持 100 分。
+
+\subsection{证据链与降级}
+
+审查结果保存运行、术语、指南、发现、召回轨迹与证据图。证据图优先由模型在严格 Schema 下生成；模型失败时用确定性规则图：
+\begin{center}
+\small
+结论 $\rightarrow$ 发现 $\rightarrow$ 规则；发现 $\rightarrow$ 原文证据；发现 $\rightarrow$ 术语；术语 $\rightarrow$ 查询 $\rightarrow$ 子块 $\rightarrow$ 父块 $\rightarrow$ 指南。
+\end{center}
+降级原因包括 \code{model_unavailable}、\code{history_unavailable}、\code{retrieval_unavailable}、\code{web_unavailable}、\code{no_evidence}；所有降级都在界面和返回中标注，不伪装成完整结果。
+
+\subsection{关键查体前后对照（S7）}
+
+S7 只做确定性抽取，不调用模型，不写回病历。抽取对象为意识、GCS 总分与 E/V/M、左右瞳孔大小与对光反射、左右上下肢肌力。文本先按句切分，再按逗号/顿号/斜杠切分子句，支持：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item “神志清/嗜睡/昏睡/昏迷/模糊/不清/障碍”；
+  \item “GCS 12 分”“E3V3M6”“GCS 12 分，E3，V3，M6”；
+  \item 瞳孔“左 3 mm 右 2 mm”“等大等圆”“对光反射灵敏/迟钝/消失”；
+  \item 肌力“左侧肢体肌力 IV 级”“右侧上下肢肌力 3 级”“四肢肌力 5 级”；
+  \item 同一句省略“肌力”的续写：“右侧肢体肌力 IV 级，左侧 V 级”。
+\end{itemize}
+当前状态包括 \code{recorded}、\allowbreak\code{not_recorded}、\allowbreak\code{unable_to_assess}、\allowbreak\code{unrecognized}。上次状态包括 \code{recorded}、\allowbreak\code{no_baseline}、\allowbreak\code{unavailable}。趋势只在两者数值且非定性/非缺失时计算：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 意识：数值增大为恶化，减小为好转；
+  \item 瞳孔大小：增大/缩小；
+  \item 对光反射：恢复/减弱；
+  \item 肌力/GCS：上升/下降；
+  \item 相等为“无变化”；定性或缺失为“不可比”。
+\end{itemize}
+若本次存在镇静、插管、不合作、失语等条件变化，GCS 明确标“不可比”。对照问题最多 3 条，按 must 优先；医生可标记“暂不处理/已补充”，强制重算时继承这些状态。
+
+\subsection{既往病历包}
+
+只取同一患者、早于本次住院、已确认的文书。按住院时间倒序，最多 3 次就诊；每次取一份确认文书，按文书类型章节优先级拼装，单份最多 2000 字符，总量 4000 字符；超出则截断并标记。当前住院永远排除；草稿永远排除；确认版按最新确认修订读取。时间线按住院时间正序，计算距本次天数。
+
+%=====================================================================
+\section{结构感知分块与 RAG 索引}
+%=====================================================================
+
+\subsection{父子块算法}
+
+分块采用两阶段：
+\begin{enumerate}[leftmargin=1.7em,itemsep=0.15em]
+  \item \textbf{父块}：Markdown 标题切分（\#、\#\#、\#\#\#、\#\#\#\#），保留标题层级，表格整块保留，图注丢弃；长度超过 700 字符时用递归字符切分（分隔符按段落、换行、句号、分号、问号、逗号、顿号、空格），重叠 100；短于 30 字符或中文字符占比低于 0.15 的块丢弃；OCR 分数低于 0.6 的块丢弃。
+  \item \textbf{子块}：在每个父块内部按句末标点（。！？；!?;）和换行切句，每句一块；表格父块不拆句，整块作为唯一子块。
+\end{enumerate}
+每个子块带 \code{parent_id}、\code{parent_child_index}、\code{parent_child_count}、\code{prev_id}/\code{next_id}。这样检索用小子块保证精度，命中后回溯父块保证上下文完整。
+
+\subsection{索引构建}
+
+索引构建读取所有 \code{*.jsonl}，按文件名作为 \code{doc_id}，父块（\code{parent_id=null}）与子块分开。当前语料规模：
+\begin{center}
+\small
+3 部文档，1{,}318 个父块，18{,}915 个子块，70{,}815 个字符 bigram。
+\end{center}
+构建产物：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item \textbf{Chroma}：bge-m3，CLS pooling + L2 归一化，最大长度 256，批大小 16，余弦距离；分批写入子块向量与元数据。
+  \item \textbf{BM25}：对子块做 jieba 分词，保存 \code{bm25_corpus.pkl}，检索时重建 \code{BM25Okapi}。
+  \item \textbf{字符 bigram 倒排}：用于中文精确短语召回；先对查询 bigram 取交集，再逐字子串校验，按出现次数、文本长度、ID 排序。
+  \item \textbf{父块表}：\code{parents.pkl}，\code{chunk_id -> content/heading_path/...}。
+  \item \textbf{Kùzu 图}：\code{Document}、\code{Chunk} 节点，\code{CONTAINS}、\code{PARENT_OF} 边。
+  \item \textbf{manifest}：文档数、父块数、子块数、bigram 数、嵌入模型、\code{chunk_source}，作为索引版本与审计。
+\end{itemize}
+Chroma 整目录重建而不是删除 collection，避免 HNSW 旧段残留；中文路径下使用 ASCII 临时存储目录，规避 Windows 上 HNSW 段文件路径问题。
+
+\subsection{三路召回}
+
+单查询执行：
+\begin{enumerate}[leftmargin=1.6em,itemsep=0.1em]
+  \item 稠密：子块向量与查询向量余弦，取 Top-30；
+  \item 稀疏：BM25 词项分数，取 Top-30，只保留正分；
+  \item 短语：字符 bigram 倒排交集 + 精确子串校验，取 Top-30。
+\end{enumerate}
+三路结果用 RRF 融合：
+\begin{equation}
+\mathrm{RRF}(d)=\sum_{r\in\{\text{dense},\text{sparse},\text{phrase}\}}
+\frac{1}{60+\mathrm{rank}_r(d)+1}.
+\end{equation}
+融合后取候选，按 \code{parent_id} 聚合为父块；父块展示分数取命中子块的最大稠密余弦。
+
+交叉编码器重排（\code{bge-reranker-v2-m3}）默认关闭。
+
+\subsection{批量检索与缓存}
+
+审查一次最多 12 个查询，使用 \code{/search/batch}：一次编码、一次 Chroma 多 query，再逐查询做 BM25 与短语召回。主后端缓存键为
+\begin{equation}
+\mathrm{key}=\mathrm{SHA1}(\text{index\_version}\ |\ \text{query}\ |\ \text{topk}\ |\ \text{doc}\ |\ \text{min\_score}),
+\end{equation}
+Redis 值 JSON，TTL 300 秒，单值上限 256 KiB，键前缀 \code{mrc:knowledge:}。\code{index_version} 取自检索服务 \code{/health} 的 \code{active_release}，每 30 秒探测；微调激活、索引重建或回滚后版本变化，旧缓存自动失效。Redis 不可用时按未命中处理，30 秒退避后重试，不影响主流程。
+
+%=====================================================================
+\section{审查级 RAG 融合与证据链}
+%=====================================================================
+
+\subsection{父块聚合}
+
+对每个查询返回的子块，映射到父块：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item \code{parent_chunk_id} 不存在时用子块 ID；
+  \item \code{rank_by_query[term]} 保留该术语下的最佳名次；
+  \item \code{matched_child_ids/texts} 去重追加；
+  \item \code{score} 取最大稠密余弦；
+  \item 同一父块可被多个术语/扩展查询命中。
+\end{itemize}
+
+\subsection{跨查询 RRF}
+
+设查询集合 $Q$、父块 $p$ 在查询 $q$ 下的名次 $r_q(p)$：
+\begin{equation}
+\mathrm{raw}(p)=\sum_{q\in Q}\frac{1}{60+r_q(p)+1},\qquad
+\mathrm{rel}(p)=\min\left(1,\frac{\mathrm{raw}(p)}{|Q|/61}\right).
+\end{equation}
+归一化分母 $|Q|/61$ 是“每个查询都排第一”的理论最大值，保证不同查询数量下相关度可比。按 raw 排序；过滤 $\mathrm{rel}<0.12$；进入语义选择的候选上限 15；最终 Top-5。相关度标签按最终名次划分：前 40\% 高度相关，40\%--80\% 部分相关，其余不相关。
+
+\subsection{查询展开与术语映射}
+
+每个术语展开为“标准术语 + 检索关键词”，去重后最多 12 条。排名计数回落到标准术语：
+\begin{equation}
+\mathrm{term}(q)=\mathrm{std\_term}\quad \text{即使 } q\in\mathrm{retrieval\_keys}.
+\end{equation}
+否则同一概念的不同说法会占用多个查询名额，在阈值 0.12 下把单条命中稀释掉。否定术语不参与本次召回；历史术语单独召回，最多 8 条。
+
+\subsection{证据链快照}
+
+召回过程逐查询记录：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 查询词、标准术语、查询类型（标准/检索词）、查询序号、scope（本次/既往）；
+  \item 命中数、错误、每个命中的子块 ID、父块 ID、文档、标题、稠密分数、子块文本、父块文本片段。
+\end{itemize}
+证据图节点限制 24 个查询、每查询 3 个命中。节点类型包括 \code{conclusion}、\allowbreak\code{finding}、\allowbreak\code{rule}、\allowbreak\code{evidence}、\allowbreak\code{guideline}、\allowbreak\code{term}、\allowbreak\code{history}、\allowbreak\code{query}；边类型包括 \code{derived_from}、\allowbreak\code{supported_by}、\allowbreak\code{retrieved_from}、\allowbreak\code{references}、\allowbreak\code{contradicts}、\allowbreak\code{applies_to}、\allowbreak\code{contains}。前端只渲染节点和边，不重新检索。
+
+\subsection{“不知道”策略}
+
+以下任一条件成立即输出 \code{no_evidence}：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 本地 RRF 全部低于 0.12；
+  \item 联网兜底关闭或返回空；
+  \item 联网摘要相似度全部低于 0.2。
+\end{itemize}
+此时提示“未检索到 RRF 相关度不低于阈值的指南依据，无法据指南给出结论（不知道）”，并建议补充诊断/检查或人工查阅指南。系统不会用泛化的“可能有问题”填补证据空缺。
+
+%=====================================================================
+\section{领域嵌入模型微调算法}
+%=====================================================================
+
+\subsection{训练对构造}
+
+从指南子块自动构造：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item query = \code{heading_path} 的叶子标题，去掉“一、”“（1）”“1.”等编号前缀；
+  \item positive = 子块正文；
+  \item 过滤 query 少于 3 字、positive 少于 8 字的样本；
+  \item 固定种子 0 打乱，默认最多 2000 对；
+  \item 评估集 200 对，按 positive 正文隔离，避免训练/评估泄漏。
+\end{itemize}
+该构造把“小节标题”当作临床问题的近似，优点是无需人工标注、可随指南更新扩展；缺点是标题分布与真实医生提问仍有差异。
+
+\subsection{对比学习目标}
+
+查询与正例分别用基座模型编码，取 CLS 向量并 L2 归一化：
+\begin{equation}
+\mathbf q_i=\frac{\mathrm{CLS}(E(q_i))}{\|\mathrm{CLS}(E(q_i))\|_2},\qquad
+\mathbf d_j=\frac{\mathrm{CLS}(E(d_j))}{\|\mathrm{CLS}(E(d_j))\|_2}.
+\end{equation}
+批内负例对比损失：
+\begin{equation}
+\mathcal L=-\frac1B\sum_{i=1}^{B}\log
+\frac{\exp(\mathbf q_i^\top\mathbf d_i/\tau)}
+{\sum_{j=1}^{B}\exp(\mathbf q_i^\top\mathbf d_j/\tau)},\qquad \tau=0.02.
+\end{equation}
+编码方式与线上 \code{BGEM3Encoder} 完全一致（CLS + L2），避免训练/推理不一致。
+
+\subsection{训练配置}
+
+\begin{table}[htbp]
+\centering
+\caption{嵌入微调默认配置}
+\small
+\begin{tabularx}{\textwidth}{@{}p{4.0cm} X@{}}
+\toprule
+\textbf{参数} & \textbf{默认值/说明}\\
+\midrule
+基座 & 当前生效的 bge-m3，可指定本地目录\\
+优化器 & AdamW\\
+学习率 & $2\times10^{-5}$\\
+批大小 & 8\\
+最大长度 & 128\\
+轮数/步数 & 1 epoch，或 \code{--max-steps} 覆盖\\
+预热/调度 & 10 步线性预热 + 余弦退火\\
+温度 & 0.02\\
+训练/评估 & 最多 2000 / 200 对，按 positive 隔离\\
+冒烟 & 64 对、1 步、不保存\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{评估}
+
+留出集计算 recall@10：对每个 query，正例出现在相似度排序前 10 即命中：
+\begin{equation}
+\mathrm{Recall@}k=\frac{1}{N}\sum_{i=1}^{N}\mathbf 1\left[i\in\mathrm{TopK}(\mathbf q_i^\top D)\right].
+\end{equation}
+训练前后使用同一编码/评估流程，输出 \code{baseline_recall@10} 与 \code{finetuned_recall@10}。该指标只衡量检索对齐，不等同于临床结论正确率；小语料可能过拟合。
+
+\subsection{发布、激活与回滚}
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 模型保存到 \texttt{index/models/<version>/}；
+  \item 登记 \texttt{index/releases.json}：\code{candidate/active/released}、模型目录、基座、对数、指标、\code{needs_reindex}；
+  \item 激活新版本后必须重建索引，因为库中向量由旧模型编码；
+  \item 支持回滚到上一版本；
+  \item \code{/health} 返回 \code{active_release}，知识缓存键包含该值，激活/回滚后缓存自然失效。
+\end{itemize}
+当前仓库默认基座 bge-m3，未提交训练权重或激活记录，因此本文不报告微调后的实际 recall 提升，只给出可复现方法。
+
+%=====================================================================
+\section{影像分析与外部模型调用}
+%=====================================================================
+
+影像分析使用 OpenAI 兼容的 \code{chat/completions} 视觉消息：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 文件先做非空与大小检查（\code{radar_max_bytes}）；
+  \item 按扩展名推断 MIME，base64 转 data URL；
+  \item system 提示限定“只描述影像可见内容，不臆断，不确定写明”；
+  \item 温度 0，非流式，返回“影像所见”文本；
+  \item 端点/密钥缺省复用文本模型配置；未配置或调用失败抛 \code{ImagingUnavailable}，上层返回 503/降级；
+  \item 结果保存 \code{ImagingStudy} 并写审计，不自动写入病历事实。
+\end{itemize}
+
+文本模型统一走 OpenAI Responses 协议，关键规则如下：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 请求 \code{POST /responses}，流式读取 SSE，只接受 \code{response.completed} 的完整文本；
+  \item 遇到 \code{response.failed}、\code{response.incomplete}、\code{response.error} 或 \code{refusal} 直接失败；
+  \item 流式补全输出上限 64 KiB，结构化任务累计输出上限 128 KiB；无重试、\code{store=false}，不保存会话状态；
+  \item 结构化任务使用严格 JSON Schema；续写先请求候选，再请求独立核验，核验不通过则只保留最长逐字源前缀。
+\end{itemize}
+
+%=====================================================================
+\section{审计、评测与可复现性}
+%=====================================================================
+
+\subsection{审计}
+
+关键动作写审计事件：登录、患者读取、查房创建/输入保存/完成、录音开始/停止/提交、转写完成/失败、纠错决策、修订保存/确认、事实创建/编辑/裁定/快照发布、文书创建/保存/生成/确认、补全请求/反馈、审查运行/发现裁定/查体问题裁定、影像分析。审计记录 actor、动作、对象、时间与关键参数，不记录患者全文或密钥。
+
+\subsection{50 例审查测试}
+
+开发环境使用 50 例确定性合成病历，覆盖 13 类场景。结果：50/50 期望规则命中，0 漏检/异常，平均分 96.5；15 例有既往病历；250 条指南依据；RRF 相关度 0.477--1.0（中位 0.5）；分数分布 100 分 15 例、90--99 分 33 例、80--89 分 2 例。该测试的期望项与审查谓词同源，属于确定性回归/一致性测试，不等同于独立临床准确率。
+
+\subsection{公开病例补全评测}
+
+4 份公开神经外科病例（CC BY 3.0/4.0）用于补全请求级评测，192 次请求，覆盖候选/续写、不同时延与 exact match。评测记录请求级时延分位、精确匹配探测数与回放节省字符；不把公开病例用于训练，也不代表真实医院分布。
+
+\subsection{复现命令}
+
+\begin{flushleft}
+\small\ttfamily
+\# RAG 索引（backend/app/modules/pdf检索）\\
+python scripts/build\_index.py\\
+\vspace{0.35em}
+\# 微调冒烟/登记/激活/回滚\\
+python scripts/finetune.py --smoke\\
+python scripts/finetune.py --max-pairs 2000 --max-steps 50 --register\\
+python scripts/finetune.py --activate <version>\\
+python scripts/build\_index.py\\
+\vspace{0.35em}
+\# 审查回归（backend）\\
+python scripts/run\_review\_suite.py --start 1 --count 50
+\end{flushleft}
+
+%=====================================================================
+\appendix
+\section{关键常量速查}
+%=====================================================================
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}p{5.8cm} p{3.2cm} X@{}}
+\toprule
+\textbf{常量} & \textbf{值} & \textbf{作用}\\
+\midrule
+\code{max_recording_seconds} & 3600 & 录音时长上限\\
+\code{max_chunk_bytes} & 2 MiB & 单上传块上限\\
+\code{max_audio_bytes} & 40 MiB & 单录音总大小上限\\
+\code{recording_lease_seconds} & 120 & 采集心跳租约\\
+\code{job_lease_seconds} & 180 & 转写任务租约\\
+\code{asr_api_slice_seconds} & 60 & ASR 分片长度\\
+\code{job_max_attempts} & 3 & 转写最大尝试次数\\
+\code{completion_candidate_timeout_ms} & 3000 & 候选服务端超时\\
+\code{completion_memory_min_accepts} & 3 & 本地记忆最少接受次数\\
+\code{completion_memory_confidence} & 0.45 & 本地记忆置信度阈值\\
+\code{completion_corpus_min_count} & 8 & 语料短语最少出现次数\\
+\code{review_interval_seconds} & 300 & 审查周期\\
+\code{review_topk_children} & 10 & 每查询子块数\\
+\code{review_top_parents} & 5 & 指南父块 Top-5\\
+\code{review_recall_max_queries} & 12 & 查询展开上限\\
+\code{review_min_rrf} & 0.12 & RRF 相关度阈值\\
+\code{review_rerank_candidates} & 15 & 语义选择候选上限\\
+\code{reasonableness_web_sim_threshold} & 0.2 & 网络摘要余弦阈值\\
+\code{knowledge_cache_ttl_seconds} & 300 & 指南缓存 TTL\\
+\code{cache_max_value_bytes} & 262144 & 单缓存值上限\\
+\code{rrf_k} & 60 & RRF 常数\\
+\code{topk_dense/sparse/phrase} & 30/30/30 & 三路召回数\\
+\code{topk_final} & 10 & 最终返回数\\
+\code{embedding_maxlen} & 256 & bge-m3 最大长度\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{主要代码索引}
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}p{4.5cm} X@{}}
+\toprule
+\textbf{算法} & \textbf{代码位置}\\
+\midrule
+重采样/Opus/Ogg & \code{frontend/src/audio/resampler.ts}、\code{wasm-encoder.ts}、\code{ogg.ts}\\
+上传队列 & \code{frontend/src/audio/uploader.ts}\\
+音频校验/重组 & \code{backend/app/modules/audio/processing.py}、\code{service.py}\\
+ASR 分片/响应 & \code{backend/app/modules/transcription/qwen_flash.py}\\
+任务租约/重试 & \code{backend/app/modules/transcription/worker.py}\\
+事实抽取 & \code{backend/app/modules/clinical_facts/extraction.py}\\
+受约束成文 & \code{backend/app/modules/documents/generation.py}\\
+规范化 & \code{backend/app/modules/documents/normalization.py}\\
+补全本地索引 & \code{backend/app/modules/completion/local_index.py}\\
+补全校验/超时 & \code{backend/app/modules/completion/service.py}\\
+补全前端协调 & \code{frontend/src/completion/coordinator.ts}\\
+审查主流程 & \code{backend/app/modules/reasonableness/service.py}\\
+规则评分 & \code{backend/app/modules/reasonableness/scoring.py}\\
+查体对照 & \code{backend/app/modules/reasonableness/exam_comparison.py}\\
+证据链 & \code{backend/app/modules/reasonableness/recall_graph.py}、\code{evidence_graph.py}\\
+结构分块 & \code{medical-records-copilot/modules/pdf分块/父子分块算法（最终)/structure_chunker.py}\\
+父子分块 & 同上 \code{parent_child_chunker.py}\\
+索引构建 & \code{backend/app/modules/pdf检索/scripts/build_index.py}\\
+混合检索/RRF & \code{backend/app/modules/pdf检索/scripts/search.py}\\
+字符短语索引 & \code{backend/app/modules/pdf检索/scripts/lexical.py}\\
+领域微调 & \code{backend/app/modules/pdf检索/scripts/finetune.py}\\
+知识缓存 & \code{backend/app/modules/knowledge/service.py}、\code{backend/app/core/cache.py}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\end{document}

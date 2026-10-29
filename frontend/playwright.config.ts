@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import { defineConfig } from '@playwright/test'
 import { environment, python } from './tests/e2e/environment'
 

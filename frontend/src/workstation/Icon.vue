@@ -1,3 +1,10 @@
+<!--
+SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+SPDX-License-Identifier: AGPL-3.0-only AND MIT
+Feather-derived icon paths: Copyright (c) 2013-2023 Cole Bemis, MIT.
+See frontend/scripts/third-party/Feather.txt for the original terms.
+-->
+
 <script setup lang="ts">
 defineProps<{ name: string }>()
 const paths: Record<string, string> = {
@@ -13,6 +20,10 @@ const paths: Record<string, string> = {
   search: 'M11 3a8 8 0 1 0 0 16 8 8 0 0 0 0-16 M17 17l5 5',
   'chevron-up': 'm6 15 6-6 6 6',
   'chevron-down': 'm6 9 6 6 6-6',
+  'chevron-left': 'm15 6-6 6 6 6',
+  'chevron-right': 'm9 6 6 6-6 6',
+  'maximize': 'M8 3H3v5 M16 3h5v5 M21 16v5h-5 M3 16v5h5',
+  'minimize': 'M8 3v5H3 M16 3v5h5 M21 16h-5v5 M3 16h5v5',
   user: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M4 21a8 8 0 0 1 16 0',
   clipboard: 'M9 4h6v3H9z M7 5H5v16h14V5h-2 M9 11h6 M9 15h6',
   'arrow-right': 'M5 12h14 M13 5l7 7-7 7',

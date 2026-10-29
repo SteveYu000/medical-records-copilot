@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     text_model_api_key: str = Field(default="", repr=False)
     text_model_timeout_seconds: int = 120
     text_model_max_concurrency: int = 4
+    text_model_examples_enabled: bool = True
+    text_model_max_output_tokens: int = 4096
     text_model_reasoning_effort: str = "none"
     text_model_output_format: str = "json_schema"
     text_model_trust_env: bool = False
@@ -75,7 +77,13 @@ class Settings(BaseSettings):
     review_interval_by_department: str = ""
     review_topk_children: int = 10
     review_top_parents: int = 5
+    review_recall_max_queries: int = 12  # 标准术语 + retrieval_keys 展开后的召回查询上限
     review_min_rrf: float = 0.12  # RRF 相关度阈值（0–1）；低于该值的父块被过滤
+    review_agentic_rerank_enabled: bool = True  # 大范围召回后，用小范围语义选择重排指南依据
+    model_review_enabled: bool = True  # 让文本模型直接输出 findings（区别于规则审查）
+    model_review_max_findings: int = 10
+    review_rerank_candidates: int = 15  # 送入语义选择的候选父块上限
+    review_rerank_timeout_seconds: int = 20
     # 二级检索（网络爬虫，移植 HyKGE search_web）：本地指南 RAG 无依据时，抓 A+医学百科实体摘要
     reasonableness_web_enable: bool = False
     # Supplement local guidelines with web evidence for the primary diagnosis
@@ -89,11 +97,18 @@ class Settings(BaseSettings):
     # 神外关键查体前后对照（意识/GCS、瞳孔、肌力）与少量主动核对
     exam_comparison_enabled: bool = True
     # 影像输入：通过视觉模型的 chat/completions 接口生成所见与印象。
+    radar_enabled: bool = True
     radar_base_url: str = ""
     radar_model_name: str = ""  # 留空则取 TEXT_MODEL_NAME
     radar_api_key: str = ""
-    radar_timeout_seconds: int = 120
-    radar_max_bytes: int = 64 * 1024 * 1024
+    radar_timeout_seconds: int = 60
+    radar_max_bytes: int = 20 * 1024 * 1024
+    radar_max_concurrency: int = 2
+    radar_max_image_dimension: int = 2048
+    radar_jpeg_quality: int = 88
+    radar_trust_env: bool = False
+    radar_retry_attempts: int = 1
+    radar_output_format: str = "json_object"  # json_schema / json_object / text
     reasonableness_grade_good: int = 85
     reasonableness_grade_fair: int = 70
 
@@ -119,8 +134,10 @@ class Settings(BaseSettings):
             raise ValueError("Invalid text_model_output_format")
         if self.text_model_reasoning_effort not in {"", "none", "minimal", "low", "medium", "high"}:
             raise ValueError("Invalid text_model_reasoning_effort")
-        if not 4 <= self.text_model_timeout_seconds <= 600 or not 1 <= self.text_model_max_concurrency <= 64:
+        if not 0 <= self.text_model_timeout_seconds <= 86400 or not 1 <= self.text_model_max_concurrency <= 64:
             raise ValueError("Invalid text model timeout or concurrency")
+        if not 512 <= self.text_model_max_output_tokens <= 8192:
+            raise ValueError("Invalid text_model_max_output_tokens")
         if not 1 <= self.completion_candidate_timeout_ms <= 15000:
             raise ValueError("Invalid completion deadline")
         if not 1 <= self.completion_memory_min_accepts <= 100:
@@ -143,6 +160,14 @@ class Settings(BaseSettings):
             raise ValueError("Invalid review_top_parents")
         if not 1 <= self.review_topk_children <= 100:
             raise ValueError("Invalid review_topk_children")
+        if not 1 <= self.review_recall_max_queries <= 50:
+            raise ValueError("Invalid review_recall_max_queries")
+        if not 1 <= self.review_rerank_candidates <= 50:
+            raise ValueError("Invalid review_rerank_candidates")
+        if not 1 <= self.model_review_max_findings <= 30:
+            raise ValueError("Invalid model_review_max_findings")
+        if not 5 <= self.review_rerank_timeout_seconds <= 120:
+            raise ValueError("Invalid review_rerank_timeout_seconds")
         if not 0 <= self.reasonableness_grade_fair <= self.reasonableness_grade_good <= 100:
             raise ValueError("Invalid reasonableness grade thresholds")
         if not 0 <= self.review_min_rrf <= 1:
@@ -153,6 +178,20 @@ class Settings(BaseSettings):
             raise ValueError("Invalid reasonableness_web_proxy")
         if self.radar_base_url and not self.radar_base_url.startswith(("http://", "https://")):
             raise ValueError("Invalid radar_base_url")
+        if self.radar_output_format not in {"json_schema", "json_object", "text"}:
+            raise ValueError("Invalid radar_output_format")
+        if not 10 <= self.radar_timeout_seconds <= 300:
+            raise ValueError("Invalid radar_timeout_seconds")
+        if not 1 * 1024 * 1024 <= self.radar_max_bytes <= 64 * 1024 * 1024:
+            raise ValueError("Invalid radar_max_bytes")
+        if not 1 <= self.radar_max_concurrency <= 16:
+            raise ValueError("Invalid radar_max_concurrency")
+        if not 512 <= self.radar_max_image_dimension <= 8192:
+            raise ValueError("Invalid radar_max_image_dimension")
+        if not 60 <= self.radar_jpeg_quality <= 95:
+            raise ValueError("Invalid radar_jpeg_quality")
+        if not 0 <= self.radar_retry_attempts <= 3:
+            raise ValueError("Invalid radar_retry_attempts")
         if self.app_env == "production":
             if not self.cookie_secure or self.database_url.startswith("sqlite"):
                 raise ValueError("Production requires PostgreSQL and COOKIE_SECURE=true")

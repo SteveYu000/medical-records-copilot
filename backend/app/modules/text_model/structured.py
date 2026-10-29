@@ -63,8 +63,15 @@ def _read_stream(response) -> str:
     return completed
 
 
+def _model_timeout(config, connect: float):
+    seconds = config.text_model_timeout_seconds
+    if not seconds or seconds <= 0:
+        return None
+    return httpx.Timeout(seconds, connect=connect)
+
+
 def _responses_structured(config, system: str, text: str, schema: dict, name: str, headers: dict,
-                          max_output_tokens: int = 2048) -> str:
+                          max_output_tokens: int = 8192) -> str:
     payload = {
         "model": config.text_model_name,
         "stream": True,
@@ -74,7 +81,8 @@ def _responses_structured(config, system: str, text: str, schema: dict, name: st
         "input": [{"role": "user", "content": [{"type": "input_text", "text": text}]}],
         "text": {"format": {"type": "json_schema", "name": name, "strict": True, "schema": schema}},
     }
-    with httpx.Client(timeout=httpx.Timeout(config.text_model_timeout_seconds, connect=3), trust_env=False) as client:
+    with httpx.Client(timeout=_model_timeout(config, 3),
+                      trust_env=config.text_model_trust_env) as client:
         with client.stream("POST", config.text_model_base_url.rstrip("/") + "/responses",
                            json=payload, headers=headers) as response:
             response.raise_for_status()
@@ -88,11 +96,13 @@ def _responses_structured(config, system: str, text: str, schema: dict, name: st
             return response_text(json.loads(data))
 
 
-def _chat_structured(config, system: str, text: str, schema: dict, headers: dict) -> str:
+def _chat_structured(config, system: str, text: str, schema: dict, headers: dict,
+                     max_output_tokens: int = 8192) -> str:
     payload = {
         "model": config.text_model_name,
         "stream": False,
         "temperature": 0,
+        "max_tokens": max_output_tokens,
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system",
@@ -100,7 +110,8 @@ def _chat_structured(config, system: str, text: str, schema: dict, headers: dict
             {"role": "user", "content": text},
         ],
     }
-    with httpx.Client(timeout=httpx.Timeout(config.text_model_timeout_seconds, connect=5), trust_env=False) as client:
+    with httpx.Client(timeout=_model_timeout(config, 5),
+                      trust_env=config.text_model_trust_env) as client:
         response = client.post(config.text_model_base_url.rstrip("/") + "/chat/completions",
                                json=payload, headers=headers)
         response.raise_for_status()
@@ -108,7 +119,7 @@ def _chat_structured(config, system: str, text: str, schema: dict, headers: dict
 
 
 def structured(system: str, user: str, schema: dict, *, name: str = "reasonableness",
-               seed: int | None = None, max_output_tokens: int = 2048,
+               seed: int | None = None, max_output_tokens: int = 8192,
                timeout_seconds: float | None = None) -> dict:
     """调用文本模型并返回符合 `schema` 的 JSON 对象。"""
     if not available():
@@ -119,7 +130,7 @@ def structured(system: str, user: str, schema: dict, *, name: str = "reasonablen
     text = user if seed is None else f"{user}\n\n[score_seed]={seed}"
     headers = {"Authorization": f"Bearer {config.text_model_api_key}"} if config.text_model_api_key else {}
     if config.text_model_protocol == "chat":
-        answer = _chat_structured(config, system, text, schema, headers)
+        answer = _chat_structured(config, system, text, schema, headers, max_output_tokens)
     else:
         answer = _responses_structured(config, system, text, schema, name, headers, max_output_tokens)
     result = json.loads(answer)

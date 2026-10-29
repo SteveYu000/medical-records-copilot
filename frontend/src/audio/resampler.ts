@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // Streaming windowed-sinc resampling with bounded history. Future taps are
 // drained at stop, keeping samples aligned with t=0 without adding audio delay.
 export class PCMResampler {

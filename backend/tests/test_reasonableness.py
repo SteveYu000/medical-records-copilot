@@ -195,3 +195,120 @@ def test_review_does_not_crawl_when_local_guidelines_exist(client, environment, 
     result = client.post(f"/api/documents/{document_id}/reasonableness").json()
     assert result["guidelines"][0]["parent_chunk_id"] == "p-local"
     assert all(item["doc_id"] != "web:a-hospital.com" for item in result["guidelines"])
+
+
+def test_review_recall_expands_retrieval_keys(client, environment, monkeypatch):
+    document_id = _seed_document(environment, text="诊断：脑出血。患者诉头痛3小时。")
+    terms = [{"std_term": "脑出血", "raw_text": "脑出血", "category": "diagnosis", "negated": False,
+              "certainty": "confirmed", "kind": "current", "span_start": 0, "span_end": 0,
+              "retrieval_keys": ["自发性脑出血", "脑出血 诊疗指南"]}]
+    monkeypatch.setattr(service, "_split_terms", lambda *args, **kwargs: terms)
+    captured: dict = {}
+
+    def fake_retrieve(queries, topk, doc=None, min_score=None, **kwargs):
+        captured["queries"] = queries
+        captured["term_map"] = kwargs.get("term_map")
+        return []
+
+    monkeypatch.setattr(service.retrieval, "retrieve", fake_retrieve)
+    client.post(f"/api/documents/{document_id}/reasonableness")
+
+    assert captured["queries"] == ["脑出血", "自发性脑出血", "脑出血 诊疗指南"]
+    assert captured["term_map"] == {"脑出血": "脑出血", "自发性脑出血": "脑出血", "脑出血 诊疗指南": "脑出血"}
+
+
+def test_review_recall_chain_is_persisted_and_queryable(client, environment, monkeypatch):
+    document_id = _seed_document(environment, text="诊断：脑出血。")
+    terms = [{"std_term": "脑出血", "raw_text": "脑出血", "category": "diagnosis", "negated": False,
+              "certainty": "confirmed", "kind": "current", "span_start": 0, "span_end": 0,
+              "retrieval_keys": ["自发性脑出血"]}]
+    monkeypatch.setattr(service, "_split_terms", lambda *args, **kwargs: terms)
+
+    def fake_retrieve(queries, topk, doc=None, min_score=None, *, term_map=None, trace=None):
+        if trace is not None:
+            trace.extend([
+                {"query": "脑出血", "term": "脑出血", "query_kind": "standard", "query_index": 0,
+                 "error": None, "hits": [{"rank": 0, "chunk_id": "c1", "parent_id": "p1",
+                                          "doc_id": "guide", "heading_path": "脑出血指南", "score": 0.9,
+                                          "content": "脑出血内容", "parent_content": "父块"}]},
+                {"query": "自发性脑出血", "term": "脑出血", "query_kind": "retrieval_key",
+                 "query_index": 1, "error": "指南知识库服务不可用", "hits": []},
+            ])
+        return [{"parent_chunk_id": "p1", "doc_id": "guide", "heading_path": "脑出血指南",
+                 "parent_content": "父块", "matched_child_ids": ["c1"],
+                 "matched_child_texts": ["脑出血内容"], "queries": ["脑出血"],
+                 "score": 0.9, "rank_by_query": {"脑出血": 0}}]
+
+    monkeypatch.setattr(service.retrieval, "retrieve", fake_retrieve)
+    result = client.post(f"/api/documents/{document_id}/reasonableness").json()
+
+    chain = client.get(f"/api/reasonableness/runs/{result['id']}/recall").json()
+    assert chain["run_id"] == result["id"]
+    assert [item["query_kind"] for item in chain["queries"]] == ["standard", "retrieval_key"]
+    assert chain["queries"][1]["error"] == "指南知识库服务不可用"
+    nodes = {node["id"]: node for node in chain["nodes"]}
+    assert {"run", "term-0", "query-0", "hit-0-0", "parent-p1"} <= set(nodes)
+    assert nodes["parent-p1"]["type"] == "guideline"
+    assert any(edge["relation"] == "references" for edge in chain["edges"])
+    assert client.get("/api/reasonableness/runs/missing/recall").status_code == 404
+
+
+def test_review_persists_agentic_selection_meta(client, environment, monkeypatch):
+    document_id = _seed_document(environment, text="诊断：脑出血。")
+    terms = [{"std_term": "脑出血", "raw_text": "脑出血", "category": "diagnosis", "negated": False,
+              "certainty": "confirmed", "kind": "current", "span_start": 0, "span_end": 0,
+              "retrieval_keys": []}]
+    monkeypatch.setattr(service, "_split_terms", lambda *args, **kwargs: terms)
+
+    def fake_retrieve(queries, topk, doc=None, min_score=None, *, term_map=None, trace=None):
+        return [{"parent_chunk_id": "p1", "doc_id": "guide", "heading_path": "脑出血指南",
+                 "parent_content": "脑出血诊疗指南", "matched_child_ids": ["c1"],
+                 "matched_child_texts": ["脑出血"], "queries": ["脑出血"],
+                 "score": 0.9, "rank_by_query": {"脑出血": 0}}]
+
+    def fake_select(pool, active_terms, limit, settings=None):
+        chosen = pool[:1]
+        return chosen, {"enabled": True, "mode": "agentic", "model_id": "stub",
+                        "candidates": [item["parent_chunk_id"] for item in pool],
+                        "selected": [item["parent_chunk_id"] for item in chosen],
+                        "reasons": {chosen[0]["parent_chunk_id"]: "直接支持"},
+                        "error": None, "duration_ms": 12}
+
+    monkeypatch.setattr(service.retrieval, "retrieve", fake_retrieve)
+    monkeypatch.setattr(service.selection, "select_guidelines", fake_select)
+
+    result = client.post(f"/api/documents/{document_id}/reasonableness").json()
+
+    assert result["selection"]["mode"] == "agentic"
+    assert result["selection"]["reasons"] == {"p1": "直接支持"}
+    assert result["guidelines"][0]["parent_chunk_id"] == "p1"
+
+
+def test_inconsistency_forces_zero_score():
+    findings = [{"severity": "yellow", "factor": "history_consistency",
+                 "code": "history_hypertension_unverified"}]
+    factors, total, grade = service._factor_scores(findings)
+    assert (total, grade) == (0, "存疑")
+    assert next(item for item in factors if item["factor"] == "history_consistency")["score"] == 0
+
+
+def test_red_finding_forces_zero_score():
+    findings = [{"severity": "red", "factor": "triad_consistency",
+                 "code": "triad_imaging_conflict"}]
+    _, total, grade = service._factor_scores(findings)
+    assert (total, grade) == (0, "存疑")
+
+
+def test_missing_field_alone_does_not_zero_score():
+    findings = [{"severity": "yellow", "factor": "completeness",
+                 "code": "missing_chief_complaint"}]
+    _, total, grade = service._factor_scores(findings)
+    assert total > 0
+    assert grade in {"优", "良", "存疑"}
+
+
+def test_imaging_quality_warning_does_not_zero_score():
+    findings = [{"severity": "yellow", "factor": "triad_consistency",
+                 "code": "imaging_degraded"}]
+    _, total, _ = service._factor_scores(findings)
+    assert total > 0

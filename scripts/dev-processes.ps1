@@ -26,7 +26,7 @@ function Find-ProjectDevProcesses {
     param([string]$ProjectRoot, [object[]]$Processes, [object[]]$RecoveryStates = @())
     $pythonPath = Join-Path $ProjectRoot '.venv\Scripts\python.exe'
     $vitePath = Join-Path $ProjectRoot 'frontend\node_modules\vite\bin\vite.js'
-    $ragPath = Join-Path $ProjectRoot 'backend\modules\pdf检索'
+    $ragPath = Join-Path $ProjectRoot 'backend\app\modules\pdf检索'
     $roots = @()
     foreach ($item in $Processes) {
         $command = ([string]$item.CommandLine).Replace('/', '\')

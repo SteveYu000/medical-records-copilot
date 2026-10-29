@@ -24,12 +24,24 @@ from app.modules.clinical_facts.models import ClinicalFact
 from app.modules.documents.models import ClinicalDocument
 from app.modules.documents.service import require_document
 from app.modules.history import service as history_service
+from app.modules.imaging import service as imaging_service
 from app.modules.knowledge import service as knowledge
 from app.modules.patients.models import Encounter
-from app.modules.reasonableness import evidence_graph, exam_comparison, prompts, retrieval, scoring, web_search
+from app.modules.reasonableness import (
+    evidence_graph,
+    exam_comparison,
+    model_review,
+    prompts,
+    recall_graph,
+    retrieval,
+    scoring,
+    selection,
+    web_search,
+)
 from app.modules.reasonableness.models import (
     ReasonablenessFinding,
     ReasonablenessGuideline,
+    ReasonablenessRecallQuery,
     ReasonablenessRun,
     ReasonablenessTerm,
 )
@@ -42,6 +54,10 @@ FACTORS = ("timeline", "completeness", "triad_consistency",
 FACTOR_WEIGHTS = {"timeline": 0.15, "completeness": 0.20, "triad_consistency": 0.20,
                   "history_consistency": 0.15, "fact_support": 0.15, "norm_conformance": 0.15}
 SEVERITY_PENALTY = {"red": 45, "yellow": 20, "green": 5}
+# 一票否决：诊断—查体—影像或既往—本次出现不一致即判 0 分。
+# 影像质量降级只是证据可用性提示，不属于病历内容不一致，不触发清零。
+INCONSISTENCY_FACTORS = {"triad_consistency", "history_consistency"}
+INCONSISTENCY_EXEMPT_CODES = {"imaging_degraded"}
 
 # 神经外科高频病名/症状/操作（按长度优先匹配）
 DISEASE_TERMS = (
@@ -115,26 +131,46 @@ def _rule_terms(text: str, kind: str) -> list[dict]:
     return terms
 
 
-def _integrate(current_text: str, history_text: str) -> dict:
+def _integrate(current_text: str, history_text: str, timeline: list[dict] | None = None,
+               warnings: list[str] | None = None) -> dict:
+    settings = get_settings()
     if text_ai.available():
         try:
-            return text_ai.structured(prompts.P1_INTEGRATE, prompts.integrate_user(history_text, current_text),
-                                      INTEGRATE_SCHEMA, name="case_integration")
+            return text_ai.structured(
+                prompts.P1_INTEGRATE,
+                prompts.integrate_user(history_text, current_text, timeline,
+                                       examples=settings.text_model_examples_enabled),
+                INTEGRATE_SCHEMA, name="case_integration",
+                max_output_tokens=settings.text_model_max_output_tokens)
         except Exception:  # noqa: BLE001 - 模型失败回退规则
-            pass
-    facts = [{"text": line.strip(), "kind": "history", "quote": line.strip()}
-             for line in history_text.splitlines() if line.strip()]
+            if warnings is not None:
+                warnings.append("model_fallback:case_integration")
+    elif warnings is not None:
+        warnings.append("model_unavailable")
+    if timeline:
+        facts = [{"text": f"{str(item.get('admitted_at') or '')[:10]} "
+                           f"{item.get('department') or ''}：{item.get('text') or ''}".strip(),
+                  "kind": "history", "quote": (item.get("text") or "").strip()}
+                 for item in timeline if (item.get("text") or "").strip()]
+    else:
+        facts = [{"text": line.strip(), "kind": "history", "quote": line.strip()}
+                 for line in history_text.splitlines() if line.strip()]
     facts += [{"text": line.strip(), "kind": "current", "quote": line.strip()}
               for line in current_text.splitlines() if line.strip()]
     return {"facts": facts, "conflicts": []}
 
 
-def _split_terms(current_text: str, history_text: str) -> list[dict]:
+def _split_terms(current_text: str, history_text: str,
+                 warnings: list[str] | None = None) -> list[dict]:
+    settings = get_settings()
     if text_ai.available():
         try:
-            result = text_ai.structured(prompts.P2_TERMS,
-                                        prompts.terms_user(current_text + "\n" + history_text),
-                                        TERMS_SCHEMA, name="diagnosis_terms")
+            result = text_ai.structured(
+                prompts.P2_TERMS,
+                prompts.terms_user(current_text + "\n" + history_text,
+                                   examples=settings.text_model_examples_enabled),
+                TERMS_SCHEMA, name="diagnosis_terms",
+                max_output_tokens=settings.text_model_max_output_tokens)
             terms = []
             for item in result.get("terms", []):
                 if not item.get("std_term"):
@@ -154,12 +190,18 @@ def _split_terms(current_text: str, history_text: str) -> list[dict]:
                         known.add((item["std_term"], item["kind"]))
                 return terms
         except Exception:  # noqa: BLE001
-            pass
+            if warnings is not None:
+                warnings.append("model_fallback:diagnosis_terms")
+    elif warnings is not None:
+        warnings.append("model_unavailable")
     return _rule_terms(history_text, "history") + _rule_terms(current_text, "current")
 
 
-def _build_findings(current_text: str, history_text: str, terms: list[dict], facts: list[dict]) -> list[dict]:
+def _build_findings(current_text: str, history_text: str, terms: list[dict], facts: list[dict],
+                    imaging: list[dict] | None = None) -> list[dict]:
     findings: list[dict] = []
+    imaging = imaging or []
+    confirmed_imaging = [item for item in imaging if item.get("status") == "confirmed"]
 
     def add(code, severity, factor, message, suggestion=None, evidence=None):
         findings.append({"code": code, "severity": severity, "factor": factor, "message": message,
@@ -180,9 +222,43 @@ def _build_findings(current_text: str, history_text: str, terms: list[dict], fac
         add("triad_missing_exam", "yellow", "triad_consistency",
             f"诊断含「{diagnoses[0]}」，但缺少对应神经系统查体。",
             "脑部病变须记录意识/GCS、瞳孔、肌力。", [{"kind": "current", "ref": "document", "quote": diagnoses[0]}])
-    if any(d in current_text for d in ("脑出血", "脑梗死", "颅脑损伤")) and not re.search(r"CT|MRI|影像|头颅", current_text, re.I):
-        add("triad_missing_imaging", "yellow", "triad_consistency", "诊断涉及脑血管/颅脑病变，但未见影像依据。",
-            "请补充头颅 CT/MRI 所见与结论。")
+    text_imaging = bool(re.search(r"CT|MRI|磁共振|CTA|MRA|DSA|脑血管造影|影像|头颅",
+                                  current_text, re.I))
+    neuro_diagnosis = any(d in current_text for d in ("脑出血", "脑梗死", "颅脑损伤"))
+    if neuro_diagnosis and not confirmed_imaging and not text_imaging:
+        add("triad_missing_imaging", "yellow", "triad_consistency",
+            "诊断涉及脑血管/颅脑病变，但未见已确认的影像依据。",
+            "请补充头颅 CT/MRI 所见与结论，并在影像输入中由医生确认。")
+    if neuro_diagnosis and confirmed_imaging:
+        studies_text = "\n".join(
+            f"{item.get('findings') or ''}\n{item.get('impression') or ''}" for item in confirmed_imaging)
+        for term, conflict_pattern in (("脑出血", r"未见.{0,6}出血|无出血|排除.{0,4}出血"),
+                                       ("脑梗死", r"未见.{0,6}梗死|无梗死|排除.{0,4}梗死")):
+            if term not in current_text:
+                continue
+            matched = next((item for item in confirmed_imaging
+                            if re.search(conflict_pattern,
+                                         f"{item.get('findings') or ''} {item.get('impression') or ''}")), None)
+            if matched:
+                quote = (matched.get("impression") or matched.get("findings") or "")[:200]
+                add("triad_imaging_conflict", "red", "triad_consistency",
+                    f"诊断含「{term}」，但已确认影像结论未支持该诊断，需立即核对。",
+                    "请核对影像结论与诊断，确认是否为术后改变、不同时间点或报告录入错误。",
+                    [{"kind": "imaging", "ref": matched.get("id"), "quote": quote}])
+                break
+        if not studies_text.strip():
+            add("imaging_degraded", "yellow", "triad_consistency",
+                "已确认的影像记录没有可用的所见/印象文本。",
+                "请重新分析或补充影像结论后再作为审查依据。")
+        elif any(item.get("degraded") or item.get("quality") in {"poor", "unusable"}
+                 for item in confirmed_imaging):
+            first = next(item for item in confirmed_imaging
+                         if item.get("degraded") or item.get("quality") in {"poor", "unusable"})
+            add("imaging_degraded", "yellow", "triad_consistency",
+                "部分已确认影像为降级/低质量结果，不能作为确定性依据。",
+                "请核对影像质量，必要时重新上传或人工补充报告。",
+                [{"kind": "imaging", "ref": first.get("id"),
+                  "quote": (first.get("impression") or first.get("findings") or "")[:200]}])
 
     # 3. 既往—本次一致性
     if "高血压" in history_text and not re.search(r"血压", current_text):
@@ -226,6 +302,23 @@ def _factor_scores(findings: list[dict]) -> tuple[list[dict], int, str]:
         factors.append({"factor": factor, "score": score,
                         "reason": "无相关提示" if score == 100 else f"命中 {sum(1 for f in findings if f['factor'] == factor)} 条提示"})
         total += score * FACTOR_WEIGHTS[factor]
+
+    # 一票否决：任一红色提示，或诊断—查体—影像/既往—本次出现不一致，
+    # 总分直接归零；影像质量降级等可用性提示不计入。
+    inconsistent = [
+        item for item in findings
+        if item.get("severity") == "red"
+        or (item.get("factor") in INCONSISTENCY_FACTORS
+            and item.get("code") not in INCONSISTENCY_EXEMPT_CODES)
+    ]
+    if inconsistent:
+        blocked = {item["factor"] for item in inconsistent}
+        for factor in factors:
+            if factor["factor"] in blocked:
+                factor["score"] = 0
+                factor["reason"] = "存在不一致，直接判 0 分"
+        return factors, 0, "存疑"
+
     total_score = int(round(total))
     grade = "优" if total_score >= settings.reasonableness_grade_good else (
         "良" if total_score >= settings.reasonableness_grade_fair else "存疑")
@@ -253,7 +346,8 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
     previous_comparison = existing.exam_comparison if existing else None
     if existing:
         # 同一版本重算：先移除旧结果，避免唯一约束冲突（document_id, state_version）。
-        for model in (ReasonablenessFinding, ReasonablenessGuideline, ReasonablenessTerm):
+        for model in (ReasonablenessFinding, ReasonablenessGuideline, ReasonablenessRecallQuery,
+                      ReasonablenessTerm):
             db.execute(delete(model).where(model.run_id == existing.id))
         db.delete(existing)
         db.flush()
@@ -264,10 +358,12 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
     try:
         history_bundle = history_service.history_bundle(db, encounter)
         history_text = history_bundle["text"]
+        history_timeline = history_bundle.get("timeline") or []
     except Exception as exc:  # noqa: BLE001 - 历史读取失败按不可用降级
         log.warning("读取既往病历失败：%s", exc)
         history_bundle = {"items": []}
         history_text = ""
+        history_timeline = []
         baseline_status = "unavailable"
     facts = list(db.scalars(select(ClinicalFact).where(
         ClinicalFact.encounter_id == document.encounter_id)))
@@ -286,30 +382,45 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
             log.warning("关键查体对照生成失败：%s", exc)
             comparison = {"status": "unavailable", "items": [], "questions": []}
 
-    integrated = _integrate(current_text, history_text)
+    model_warnings: list[str] = []
+    integrated = _integrate(current_text, history_text, history_timeline, warnings=model_warnings)
     current_joined = "\n".join(f["text"] for f in integrated.get("facts", []) if f.get("kind") == "current") or current_text
     history_joined = "\n".join(f["text"] for f in integrated.get("facts", []) if f.get("kind") == "history") or history_text
-    terms = _split_terms(current_joined, history_joined)
+    terms = _split_terms(current_joined, history_joined, warnings=model_warnings)
 
     reasons = []
-    if not text_ai.available():
+    for warning in dict.fromkeys(model_warnings):
+        if warning not in reasons:
+            reasons.append(warning)
+    if not text_ai.available() and "model_unavailable" not in reasons:
         reasons.append("model_unavailable")
     if not history_text:
         reasons.append("history_unavailable")
 
     guidelines: list[dict] = []
+    recall_trace: list[dict] = []
+    history_trace: list[dict] = []
+    history_evidence: dict | None = None
+    selection_result: dict | None = None
     no_evidence = False
-    query_terms = [t["std_term"] for t in terms if t["kind"] == "current" and not t["negated"]]
+    active_terms = [t for t in terms if t["kind"] == "current" and not t["negated"]]
+    query_terms = [t["std_term"] for t in active_terms]
     query = "；".join(dict.fromkeys(query_terms)) or current_text[:120]
-    if query_terms:
+    recall_plan = retrieval.recall_plan(active_terms, max_queries=settings.review_recall_max_queries)
+    recall_queries = [item for item, _term in recall_plan]
+    if recall_queries:
         try:
             # 一级：本地指南 RAG 召回 → RRF 融合 → **按 RRF 相关度阈值过滤**；
             # 全部低于阈值时进入二级：网络爬虫检索；仍无 → 「不知道」。
-            parents = retrieval.retrieve(query_terms, settings.review_topk_children)
+            term_map = {item: term for item, term in recall_plan}
+            parents = retrieval.retrieve(recall_queries, settings.review_topk_children,
+                                         term_map=term_map, trace=recall_trace)
             scored = scoring.rrf_score_parents(parents) if parents else []
-            guidelines = scoring.relabel_by_position(
-                [item for item in scored if item["relevance"] >= settings.review_min_rrf
-                 ][:settings.review_top_parents])
+            pool = [item for item in scored if item["relevance"] >= settings.review_min_rrf
+                    ][:settings.review_rerank_candidates]
+            selected, selection_result = selection.select_guidelines(
+                pool, active_terms, settings.review_top_parents, settings=settings)
+            guidelines = scoring.relabel_by_position(selected)
             diagnosis_terms = [t["std_term"] for t in terms if t["kind"] == "current" and not t["negated"]
                                and t["category"] in ("diagnosis", "past_disease")]
             if not diagnosis_terms:
@@ -329,7 +440,67 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
         except retrieval.RetrievalUnavailable:
             reasons.append("retrieval_unavailable")
 
-    findings = _build_findings(current_text, history_text, terms, fact_dicts)
+    history_terms = [t for t in terms if t["kind"] == "history" and not t["negated"]]
+    history_plan = retrieval.recall_plan(
+        history_terms, max_queries=min(settings.review_recall_max_queries, 8))
+    history_queries = [item for item, _term in history_plan]
+    if history_queries:
+        try:
+            history_term_map = {item: term for item, term in history_plan}
+            history_parents = retrieval.retrieve(
+                history_queries, settings.review_topk_children,
+                term_map=history_term_map, trace=history_trace)
+            history_scored = scoring.rrf_score_parents(history_parents) if history_parents else []
+            history_selected = [
+                item for item in history_scored if item["relevance"] >= settings.review_min_rrf
+            ][:settings.review_top_parents]
+            history_evidence = {
+                "queries": history_queries,
+                "guidelines": [{
+                    "parent_chunk_id": item.get("parent_chunk_id"),
+                    "doc_id": item.get("doc_id"),
+                    "heading_path": item.get("heading_path"),
+                    "relevance": item.get("relevance"),
+                    "relevance_label": item.get("relevance_label"),
+                    "matched_child_ids": item.get("matched_child_ids", []),
+                    "matched_child_texts": item.get("matched_child_texts", []),
+                } for item in history_selected],
+                "error": None,
+            }
+        except retrieval.RetrievalUnavailable:
+            history_evidence = {"queries": history_queries, "guidelines": [],
+                                "error": "retrieval_unavailable"}
+
+    imaging_studies: list[dict] = []
+    try:
+        imaging_studies = imaging_service.review_bundle(db, document.encounter_id)
+    except Exception as exc:  # noqa: BLE001 - imaging evidence is optional
+        log.warning("读取影像证据失败：%s", exc)
+        reasons.append("imaging_unavailable")
+    findings = _build_findings(current_text, history_text, terms, fact_dicts, imaging=imaging_studies)
+    if settings.model_review_enabled:
+        model_evidence = [{"id": f"g{index}", "quote": str(item.get("parent_content") or "")[:500],
+                           "heading_path": item.get("heading_path")}
+                          for index, item in enumerate(guidelines)]
+        model_result = model_review.review(
+            document=current_text, history=history_text, terms=terms,
+            evidence=model_evidence, facts=fact_dicts,
+            max_findings=settings.model_review_max_findings)
+        if model_result.get("mode") != "model":
+            reasons.append("model_review_unavailable")
+        existing_codes = {item.get("code") for item in findings}
+        for item in model_result.get("findings", []):
+            if item.get("code") in existing_codes:
+                continue
+            evidence_list = [
+                {"kind": "knowledge_base", "ref": evidence_id,
+                 "quote": next((entry["quote"] for entry in model_evidence if entry["id"] == evidence_id), "")}
+                for evidence_id in item.get("evidence_ids", [])
+            ]
+            findings.append({"code": item["code"], "severity": item["severity"],
+                             "factor": "model_review", "message": item["message"],
+                             "suggestion": "", "evidence": evidence_list})
+            existing_codes.add(item["code"])
     if no_evidence:
         reasons.append("no_evidence")
         findings.append({"code": "no_guideline_evidence", "severity": "yellow", "factor": "fact_support",
@@ -339,16 +510,31 @@ def execute_review(db, document, actor_id: str | None, *, force: bool = False) -
     factors, total_score, grade = _factor_scores(findings)
     graph = evidence_graph.generate(current_text=current_text, history_text=history_text,
                                     findings=findings, terms=terms, guidelines=guidelines,
-                                    history_available=bool(history_text), score=total_score, grade=grade)
+                                    history_available=bool(history_text), score=total_score, grade=grade,
+                                    imaging=imaging_studies)
 
     run = ReasonablenessRun(encounter_id=document.encounter_id, document_id=document.id,
                             state_version=document.revision, total_score=total_score, grade=grade,
                             factor_scores=factors, evidence_graph=graph, degraded=bool(reasons),
                             degrade_reason=",".join(reasons) or None,
                             model_id=settings.text_model_name or None, scored_at=time.time(),
-                            exam_comparison=comparison)
+                            exam_comparison=comparison, selection=selection_result,
+                            history_timeline=history_timeline or None,
+                            history_evidence=history_evidence,
+                            imaging_evidence=imaging_studies or None)
     db.add(run)
     db.flush()
+    for scope, trace in (("current", recall_trace), ("history", history_trace)):
+        for step in trace:
+            db.add(ReasonablenessRecallQuery(
+                run_id=run.id, scope=scope, term=str(step.get("term") or "")[:80],
+                query=str(step.get("query") or "")[:120],
+                query_kind=str(step.get("query_kind") or "standard")[:16],
+                query_index=int(step.get("query_index") or 0),
+                hit_count=len(step.get("hits") or []),
+                error=str(step["error"])[:200] if step.get("error") else None,
+                hits=step.get("hits") or [],
+            ))
     for term in terms:
         db.add(ReasonablenessTerm(run_id=run.id, **term))
     for item in guidelines:
@@ -479,14 +665,20 @@ def build_view(db, run: ReasonablenessRun) -> dict:
     graph = run.evidence_graph or evidence_graph.rule_graph(
         findings=finding_rows, terms=term_rows, guidelines=guideline_rows,
         history_available="history_unavailable" not in (run.degrade_reason or ""),
-        score=run.total_score, grade=run.grade)
-    finding_sources = {"hardcoded_rule": 0, "retrieval_rule": 0}
+        score=run.total_score, grade=run.grade, imaging=run.imaging_evidence or [])
+    finding_sources = {"hardcoded_rule": 0, "retrieval_rule": 0, "model_review": 0}
     for row in finding_rows:
-        retrieval_rule = row.get("code") == "no_guideline_evidence"
-        row["source"] = "retrieval_rule" if retrieval_rule else "hardcoded_rule"
-        row["source_label"] = "检索阈值规则" if retrieval_rule else "硬编码规则"
-        row["similarity"] = None if retrieval_rule else 1.0
-        row["similarity_type"] = "coverage_gate" if retrieval_rule else "deterministic_match"
+        if row.get("factor") == "model_review":
+            row["source"] = "model_review"
+            row["source_label"] = "AI 文本审查"
+            row["similarity"] = None
+            row["similarity_type"] = "model_review"
+        else:
+            retrieval_rule = row.get("code") == "no_guideline_evidence"
+            row["source"] = "retrieval_rule" if retrieval_rule else "hardcoded_rule"
+            row["source_label"] = "检索阈值规则" if retrieval_rule else "硬编码规则"
+            row["similarity"] = None if retrieval_rule else 1.0
+            row["similarity_type"] = "coverage_gate" if retrieval_rule else "deterministic_match"
         finding_sources[row["source"]] += 1
 
     return {"id": run.id, "encounter_id": run.encounter_id, "document_id": run.document_id,
@@ -495,7 +687,9 @@ def build_view(db, run: ReasonablenessRun) -> dict:
             "model_id": run.model_id, "scored_at": run.scored_at,
             "no_evidence": "no_evidence" in (run.degrade_reason or ""),
             "provenance": {
-                "findings_engine": "hardcoded_rule_engine",
+                "findings_engine": ("hybrid_rule_and_model" if settings.model_review_enabled
+                                    else "hardcoded_rule_engine"),
+                "model_review_enabled": bool(settings.model_review_enabled),
                 "finding_sources": finding_sources,
                 "guideline_sources": {"knowledge_base": local_count, "web_search": web_count},
                 "similarity": {
@@ -506,12 +700,19 @@ def build_view(db, run: ReasonablenessRun) -> dict:
                     "hardcoded_rule": {"method": "deterministic exact match", "field": "similarity",
                                        "range": [1, 1], "threshold": None},
                 },
-                "text_model": {"id": run.model_id,
-                               "role": "S1 history integration and S2 term extraction; findings are rule-generated"},
+                "text_model": {
+                    "id": run.model_id,
+                    "role": ("S1 history integration, S2 term extraction, and AI review findings"
+                             if settings.model_review_enabled else
+                             "S1 history integration and S2 term extraction; findings are rule-generated"),
+                },
                 "web_search_enabled": bool(settings.reasonableness_web_enable),
+                "imaging_sources": len(run.imaging_evidence or []),
             },
             "terms": term_rows, "guidelines": guideline_rows, "findings": finding_rows,
-            "exam_comparison": run.exam_comparison,
+            "exam_comparison": run.exam_comparison, "selection": run.selection,
+            "history_timeline": run.history_timeline, "history_evidence": run.history_evidence,
+            "imaging_evidence": run.imaging_evidence,
             "evidence_graph": graph}
 
 
@@ -584,6 +785,30 @@ def list_for_encounter(db, user, encounter_id: str) -> list[dict]:
     runs = db.scalars(select(ReasonablenessRun).where(ReasonablenessRun.encounter_id == encounter_id)
                       .order_by(ReasonablenessRun.scored_at.desc()).limit(50)).all()
     return [build_view(db, run) for run in runs]
+
+
+def recall_view(db, user, run_id: str) -> dict:
+    """返回某次审查的召回链路图：病名 → 查询 → 命中子块 → 父块。"""
+    from app.core.errors import fail
+    run = db.get(ReasonablenessRun, run_id)
+    if not run:
+        fail(404, "审查记录不存在")
+    require_document(db, user, run.document_id)
+    queries = db.scalars(select(ReasonablenessRecallQuery)
+                         .where(ReasonablenessRecallQuery.run_id == run.id)
+                         .order_by(ReasonablenessRecallQuery.scope,
+                                   ReasonablenessRecallQuery.query_index)).all()
+    guidelines = db.scalars(select(ReasonablenessGuideline)
+                            .where(ReasonablenessGuideline.run_id == run.id)
+                            .order_by(ReasonablenessGuideline.relevance.desc())).all()
+    chain = recall_graph.build(
+        run=_rows([run])[0], queries=_rows(queries), guidelines=_rows(guidelines),
+        threshold=get_settings().review_min_rrf,
+    )
+    return {"run_id": run.id, **chain,
+            "queries": [{"term": row.term, "query": row.query, "query_kind": row.query_kind,
+                         "scope": row.scope, "query_index": row.query_index,
+                         "hit_count": row.hit_count, "error": row.error} for row in queries]}
 
 
 def decide_finding(db, user, finding_id: str, status: str) -> dict:

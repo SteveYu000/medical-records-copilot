@@ -21,6 +21,9 @@ def environment(tmp_path, monkeypatch):
     monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv("COOKIE_SECURE", "false")
     monkeypatch.setenv("TEXT_MODEL_PROVIDER", "disabled")
+    # Keep tests independent from a developer's local RAG service; individual
+    # tests that need retrieval monkeypatch knowledge.search/search_many.
+    monkeypatch.setenv("PDF_RETRIEVAL_URL", "http://127.0.0.1:9")
     monkeypatch.setenv("COMPLETION_CORPUS_ENABLED", "false")
     monkeypatch.setenv("DOCUMENT_NORMALIZATION_ENABLED", "true")
     monkeypatch.setenv("DOCUMENT_NORMALIZATION_WEB_ENABLED", "false")

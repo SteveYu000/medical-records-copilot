@@ -122,6 +122,14 @@ def test_gcs_components_without_total_mark_total_not_recorded():
     assert total["current"]["value"] is None
 
 
+def test_limb_grade_is_not_parsed_as_pupil_size():
+    result = _build("查体：双侧瞳孔等大等圆，对光反射灵敏，四肢肌力5级。")
+    left = _item(result, "pupil.left.size")
+    assert left["current"]["status"] == "recorded"
+    assert left["current"]["value"] == "等大等圆"
+    assert result["questions"] == []
+
+
 def test_carry_question_state_on_same_version():
     comparison = {"questions": [{"target": "pupil.size", "status": "open"}]}
     previous = {"questions": [{"target": "pupil.size", "status": "deferred", "note": "已确认"}]}

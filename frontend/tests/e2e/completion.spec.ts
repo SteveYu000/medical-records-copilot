@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import { expect, test } from '@playwright/test'
 
 test('one-click generation, explicit editing, review and immutable completion preserve patient edits', async ({ page }, info) => {
@@ -67,12 +70,14 @@ test('one-click generation, explicit editing, review and immutable completion pr
   await versions.getByRole('button', { name: '查看历史确认版', exact: true }).first().click()
   await expect(versions.locator('.document-preview')).toContainText('医生核对后的查体。')
   await versions.getByRole('button', { name: '关闭版本窗口' }).click()
-  await page.getByRole('button', { name: '加宽助手', exact: true }).click()
+  await page.getByRole('button', { name: '调整页面布局', exact: true }).click()
+  await page.getByRole('menuitemradio', { name: /助手优先/ }).click()
   await expect(page.locator('.workstation-frame')).toHaveClass(/dock-wide/)
   await page.getByRole('button', { name: '收起助手', exact: true }).click()
   await expect(page.locator('#workspace-dialog')).toBeHidden()
   await page.getByRole('button', { name: '展开病历书写助手', exact: true }).click()
-  await page.getByRole('button', { name: '恢复助手宽度', exact: true }).click()
+  await page.getByRole('button', { name: '调整页面布局', exact: true }).click()
+  await page.getByRole('menuitemradio', { name: /标准布局/ }).click()
   await page.screenshot({ path: '../work/edit-workstation-' + info.project.name + '.png', fullPage: true })
   await page.setViewportSize({ width: 390, height: 844 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)

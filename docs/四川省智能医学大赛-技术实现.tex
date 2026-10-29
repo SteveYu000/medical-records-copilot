@@ -1,0 +1,529 @@
+\documentclass[UTF8,a4paper,11pt]{ctexart}
+
+\usepackage[margin=2.4cm,top=2.6cm,bottom=2.4cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,longtable,tabularx,array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{fancyhdr}
+\usepackage{caption}
+\usepackage{titlesec}
+\usepackage{graphicx}
+
+\definecolor{primary}{HTML}{1F4E79}
+\definecolor{accent}{HTML}{0B6E6E}
+\definecolor{muted}{HTML}{5B6B7F}
+\definecolor{lightblue}{HTML}{EAF1F8}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=primary,
+  urlcolor=primary,
+  citecolor=primary,
+  pdftitle={智写病历·神外明证：数据来源、病历审查、RAG 与领域微调技术实现},
+  pdfauthor={明证医工队}
+}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{muted}智写病历·神外明证}
+\fancyhead[R]{\small\color{muted}四川省智能医学大赛技术实现}
+\fancyfoot[C]{\small\color{muted}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\captionsetup{font=small,labelfont=bf,labelsep=quad}
+\renewcommand{\arraystretch}{1.28}
+\setlength{\parskip}{0.35em}
+\setlength{\parindent}{2em}
+
+\newcommand{\code}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\keyterm}[1]{\textbf{\color{primary}#1}}
+
+\title{\vspace{-1.2cm}\textbf{\color{primary}智写病历·神外明证}\\[0.35em]
+\large 面向神经外科查房与围手术期的证据可约束病历工作站\\[0.7em]
+\normalsize 四川省智能医学大赛技术实现：\\
+数据来源、病历审查、RAG 与领域微调}
+\author{明证医工队}
+\date{2026 年 10 月}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+\noindent
+本项目面向神经外科查房与围手术期病历书写，构建“语音录入—事实确认—辅助成文—合理性审查—确认版导出”的证据可追溯闭环。本文给出参赛作品的四项核心技术实现：一是数据来源与治理，说明指南语料、合成患者、既往病历、公开病例及外部模型数据的边界；二是病历合理性审查，采用 S1--S6 流水线、规则检查与六因子加权评分，并给出 50 例受控测试矩阵的结果；三是检索增强生成（RAG），采用父子块索引、bge-m3 稠密检索、BM25 稀疏检索、字符 bigram 精确短语召回与 RRF 名次融合，并通过独立检索服务、证据图和缓存治理实现可解释与可运维。此外，本文补充领域嵌入模型微调的完整闭环：训练对构造、对比学习、recall@10 评估、版本发布、索引重建与回滚。系统坚持“AI 只出初稿、医生最终确认”，无依据时明确输出“不知道”，不将确认版等同于医院签署病历。
+
+\vspace{0.6em}
+\noindent\textbf{关键词：} 智能病历；神经外科；病历合理性审查；检索增强生成；RRF；bge-m3；领域微调；证据溯源
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+%=====================================================================
+\section{数据来源与数据治理}
+%=====================================================================
+
+\subsection{数据总体构成}
+
+项目的数据分为“知识与规范”“患者与病历”“评测与验证”“模型与外部服务”四类。除公开病例外，演示环境不包含真实患者数据；所有患者、查房、录音与病历均由本地脚本确定性生成。表~\ref{tab:data-overview} 给出了各类数据的来源、规模与用途。
+
+\begin{table}[htbp]
+\centering
+\caption{数据来源与用途总览}
+\label{tab:data-overview}
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}p{2.05cm} p{4.0cm} X p{3.35cm}@{}}
+\toprule
+\textbf{数据类别} & \textbf{内容与规模} & \textbf{主要用途} & \textbf{来源与合规边界}\\
+\midrule
+指南知识库 & 3 部指南/规范，1{,}318 个父块、18{,}915 个子块、70{,}815 个字符 bigram & RAG 指南检索、病历审查证据、术语核对 & 用户提供的指南 PDF 与人工转录稿；不含患者信息\\
+患者与查房 & 合成患者、就诊、查房轮次、录音与转写 & 端到端演示、补全与审查联调 & 本地开发脚本生成；虚构数据；按就诊授权\\
+审查测试矩阵 & 50 例受控缺陷病历，覆盖 13 类场景 & 规则一致性、漏检/误检回归 & 由 \code{dev_review_suite.py} 确定性生成\\
+既往病历与事实 & 同患者历次就诊文书、已确认临床事实 & 既往对照、事实支持率、上下文补全 & 系统内生成；仅限本患者，不跨患者检索\\
+公开病例评测 & 4 份公开神经外科病例，CC BY 3.0/4.0 & 补全外部评测（192 次请求） & 公开病例改写，逐条署名与许可记录\\
+模型与外部服务 & ASR、远程文本模型、可选联网摘要 & 转写、结构化整合、兜底检索 & 通过配置接入；项目数据不用于训练\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{指南与规范语料}
+
+指南语料由三部资料构成：《临床诊疗指南·神经外科学分册》、《临床医嘱速查手册》、《病历书写规范（最新版）》。其中两部为扫描版 PDF，项目采用人工转录并保留“来源为用户提供的扫描 PDF”的说明；所有文本在进入索引前被切分为父子块，并写入 \code{doc_id}、\code{chunk_id}、\code{heading_path}、\code{block_type}、\code{parent_id} 等元数据。
+
+索引清单 \code{manifest.json} 记录了可审计的规模：3 部文档、1{,}318 个父块、18{,}915 个子块、70{,}815 个字符 bigram。父块承担“完整语义单元”的角色，子块承担“精确命中与高亮”的角色；二者通过 \code{parent_id} 关联，使检索既能命中细粒度术语，又能把父块全文交给审查与展示。
+
+\subsection{患者、查房与病历数据}
+
+演示环境中的患者、住院号、床位、查房时间、录音和病历均为合成数据。审查测试矩阵由 \code{backend/app/dev_review_suite.py} 生成，包含 50 个受控用例，覆盖合理病历、既往史不一致、主诉/查体缺失、诊断—查体—影像不一致、事实支持率不足、时间线缺失和书写规范缺失等 13 类场景。每个用例同时生成“本次病历”和可选的“既往就诊”，用于验证既往对照逻辑。
+
+这种设计的目的是让审查结果可复现、可归因：期望发现项由与审查服务同源的规则谓词推导，测试报告可以区分“漏检”“误检”和“额外触发”，而不是依赖不可复现的人工阅卷。
+
+\subsection{既往病历与临床事实}
+
+既往病历来自同一患者的历次就诊文书，系统按就诊授权范围读取，不跨患者检索。临床事实是医生在本次查房中逐条确认的结构化陈述，包含状态（已确认/待核对）、章节归属和来源片段。审查中的“事实支持率”、补全中的“事实约束”以及最终成文，都以这些已确认事实为输入；未确认事实不会自动转写为患者事实。
+
+\subsection{公开病例与外部评测}
+
+补全能力的外部评测使用 4 份公开神经外科病例（2 份中文原文节选改写、2 份英文病例中文翻译改写），来源为 PMC，按 CC BY 3.0 或 CC BY 4.0 许可改编，逐条记录作者、DOI、来源语言、改动说明和许可链接。该数据集只用于事后评分与请求级实验，不作为训练数据，也不代表真实医院病历分布。
+
+\subsection{外部模型与联网兜底}
+
+语音转写通过可配置的 ASR 服务完成；文本模型统一走 OpenAI Responses 兼容协议，用于事实整合、术语拆分、指南候选语义选择与病历生成。联网兜底只访问固定的 A+ 医学百科病名摘要，不把患者标识、住院号或整句病历作为检索词。所有外部调用均可关闭；关闭或失败时系统降级为规则与本地检索，不在前端伪造结果。
+
+\subsection{数据治理与合规}
+
+\begin{itemize}[leftmargin=1.6em,itemsep=0.15em]
+  \item \keyterm{最小必要}：审查与检索只使用当前患者、当前就诊和当前文书所需的数据；既往病历限定同一患者。
+  \item \keyterm{权限隔离}：患者列表按授权返回，切换患者前要求保存并停止录音；跨患者上下文不进入检索。
+  \item \keyterm{确认版不可变}：医生完成编辑后生成不可变确认版并保留修订号；确认版不等同于医院签署病历。
+  \item \keyterm{审计留痕}：审查、确认、导出和关键配置变更写入审计事件；审查结果保存查询、命中、评分与降级原因。
+  \item \keyterm{密钥与本地数据}：模型密钥、数据库连接等保存在环境变量中，不进入代码仓库；本地数据库、录音与索引产物按忽略规则排除。
+  \item \keyterm{公开数据合规}：公开病例按许可证改编并署名；指南资料注明来源与转录方式。
+\end{itemize}
+
+需要明确的是：当前系统未接入医院 HIS/EMR，未开展真实患者前瞻性试验，确认版不具备医院电子签名效力；上述边界在参赛材料与产品界面中均明确标注。
+
+%=====================================================================
+\section{病历合理性审查技术实现}
+%=====================================================================
+
+\subsection{定位与触发}
+
+病历审查模块对“本次病历草稿”做一次结合既往病历与指南证据的合理性检查，输出合理度分级、六维因子分、红/黄/绿提示以及命中的指南依据。其定位是\keyterm{提示而非阻断}：红色只表示高度错误嫌疑，最终是否修改、是否提交由医生决定。
+
+触发方式有两种：本地 Worker 默认每 300 秒扫描到期草稿（间隔可按科室配置）；医生也可在“审查病历”页手动触发 \code{force=true} 强制重算。审查以 \code{(document_id, revision)} 为幂等键，同一版本只计算一次；强制重算会先删除旧运行及其子表，避免唯一约束冲突。
+
+\subsection{S1--S6 流水线}
+
+\begin{enumerate}[leftmargin=1.8em,itemsep=0.25em]
+  \item \textbf{S1 整合}：把“既往病历 + 本次病历”整合为统一事实集，优先调用文本模型输出 JSON（事实、来源引用、冲突），模型不可用时按行回退为规则事实；冲突不消除，保留给医生裁定。
+  \item \textbf{S2 术语拆分}：模型输出标准术语、类别、否定极性、确定性、来源（本次/既往）与检索关键词；同时合并确定性词典与否定窗口规则，避免低频术语完全依赖单次模型响应。
+  \item \textbf{S3 指南召回}：过滤否定术语，按“标准术语 + 检索关键词”展开查询（上限 12 个），批量调用 RAG 服务；结果按父块聚合，保留命中的子块文本用于前端高亮。
+  \item \textbf{S4 相关度融合}：对每个病名查询的父块名次做 RRF 融合，归一化到 $[0,1]$，按阈值过滤后取 Top-5；可选的语义重排只在一个已过滤的小候选集内进行，并做白名单校验。
+  \item \textbf{S5 证据组织}：本地指南不足时，按配置尝试 A+ 医学百科摘要兜底；仍无达到阈值的证据则记录 \code{no_evidence}，明确输出“不知道”。
+  \item \textbf{S6 规则检查与评分}：执行确定性规则，计算六因子分、总分与等级，保存运行、术语、指南、发现与召回轨迹，并写入审计。
+\end{enumerate}
+
+\subsection{规则检查}
+
+规则检查覆盖六个维度、九类发现。红色仅用于“高度错误嫌疑”——明确矛盾、患者信息不符或与已确认事实直接冲突；字段空白/未记录一律为黄色，避免把“没写”误判为“写错”。表~\ref{tab:rules} 给出了规则、维度、级别与触发条件。
+
+\begin{table}[htbp]
+\centering
+\caption{病历审查规则}
+\label{tab:rules}
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}p{5.15cm} p{1.75cm} p{0.8cm} X@{}}
+\toprule
+\textbf{规则编码} & \textbf{维度} & \textbf{级别} & \textbf{触发条件（摘要）}\\
+\midrule
+\code{missing_chief_complaint} & 完整性 & 黄 & 正文未出现“主诉”\\
+\code{missing_physical_exam} & 完整性 & 黄 & 未见神志/意识/瞳孔/肌力/GCS/查体\\
+\code{triad_missing_exam} & 诊断—查体—影像 & 黄 & 有本次诊断但缺神经系统查体\\
+\code{triad_missing_imaging} & 诊断—查体—影像 & 黄 & 脑出血/梗死/颅脑损伤但无 CT/MRI/影像依据\\
+\code{history_hypertension_unverified} & 既往—本次 & 黄 & 既往高血压，本次无血压记录\\
+\code{history_allergy_conflict} & 既往—本次 & 红 & 既往青霉素过敏，本次出现青霉素相关用药\\
+\code{low_fact_support} & 事实支持率 & 黄 & 已确认事实占比低于 50\%\\
+\code{norm_missing_fields} & 规范符合度 & 绿 & 主诉/现病史/查体/诊断等强制项部分缺失\\
+\code{timeline_missing_onset} & 时间线 & 绿 & 有诊断但无起病/病程时间要素\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{六因子加权评分}
+
+每个因子从 100 分起，按该因子命中的提示扣分；红色扣 45、黄色扣 20、绿色扣 5。设因子 $f$ 的提示集合为 $F_f$，严重度惩罚为 $p(\cdot)$，则
+\begin{equation}
+S_f=\max\left(0,\;100-\sum_{i\in F_f}p(s_i)\right),\qquad
+p(\text{红})=45,\;p(\text{黄})=20,\;p(\text{绿})=5 .
+\end{equation}
+总分与权重为
+\begin{equation}
+S=\sum_{f\in\{\text{timeline},\text{completeness},\text{triad},\text{history},\text{support},\text{norm}\}} w_f S_f,
+\end{equation}
+其中完整性、诊断—查体—影像一致性各 0.20，时间线、既往一致性、事实支持率、规范符合度各 0.15。等级划分为：$S\geq 85$ 为“优”，$70\leq S<85$ 为“良”，否则为“存疑”，阈值可由配置调整。
+
+\subsection{证据绑定与前端呈现}
+
+审查结果不仅包含文字提示，还包含证据引用与高亮位置。前端把当前病历中的病名、指南命中的子块作为\keyterm{信息性高亮}（非红色）；只有红色发现的证据引用片段在正文中标红。这样既能让医生快速定位，又避免把“指南提到过该术语”误读为“病历有错误”。
+
+医生可对每条提示执行“已知情/不适用”并留痕，审查不阻断提交。审查页同时展示因子条、分级、指南父块、命中子块和召回链路图；召回链路记录“审查运行→病名/术语→查询→子块命中→父块→通过阈值的指南”，便于答辩时解释“结论从哪里来”。
+
+\subsection{降级与“不知道”原则}
+
+审查显式记录降级原因：\code{model_unavailable}（无文本模型，走规则）、\code{history_unavailable}（无既往病历）、\code{retrieval_unavailable}（RAG 不可用）、\code{no_evidence}（无达到阈值的证据）。当本地检索与联网兜底都没有足够依据时，系统输出“未检索到 RRF 相关度不低于阈值的指南依据，无法据指南给出结论（不知道）”，而不是生成泛化的“可能有问题”。
+
+\subsection{存储、接口与调度}
+
+审查结果落到四类表：运行结果、术语、指南依据、发现，并额外保存召回查询轨迹；确认版与历史版只读。主要接口如下：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item \texttt{GET /documents/\{id\}/reasonableness}：读取最新结果；
+  \item \texttt{POST /documents/\{id\}/reasonableness?force=}：手动运行；
+  \item \texttt{GET /encounters/\{id\}/reasonableness}：本次住院历次结果；
+  \item \texttt{PATCH /reasonableness/findings/\{id\}}：医生标记“已知情/不适用”。
+\end{itemize}
+
+\subsection{50 例受控测试结果}
+
+表~\ref{tab:review-suite} 汇总了 50 例审查测试矩阵的结果。测试环境为开发模式，文本模型只用于 S1 整合与 S2 术语抽取，审查结论全部由确定性规则生成；指南检索启用。
+
+\begin{table}[htbp]
+\centering
+\caption{50 例审查测试矩阵结果}
+\label{tab:review-suite}
+\small
+\begin{tabularx}{\textwidth}{@{}X r r r@{}}
+\toprule
+\textbf{指标} & \textbf{数值} & \textbf{指标} & \textbf{数值}\\
+\midrule
+用例数 & 50 & 期望规则全部命中 & 50\\
+漏检/异常 & 0 & 执行异常 & 0\\
+平均分 & 96.5 & 有可用既往病历 & 15\\
+指南依据命中 & 250 条 & RRF 相关度范围 & 0.477--1.0（中位 0.5）\\
+分级分布 & 优 50 & 分数分布 & 100 分 15 例；90--99 分 33 例；80--89 分 2 例\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{50 例测试的分类结果}
+\label{tab:review-categories}
+\small
+\begin{tabularx}{\textwidth}{@{}X r r r@{}}
+\toprule
+\textbf{类别} & \textbf{用例数} & \textbf{通过} & \textbf{平均分}\\
+\midrule
+合理·有既往史 & 5 & 5 & 100.0\\
+合理·无既往史 & 5 & 5 & 100.0\\
+病史不一致·高血压未核对 & 5 & 5 & 97.0\\
+病史不一致·青霉素过敏冲突 & 3 & 3 & 93.0\\
+病史不一致·高血压+过敏 & 2 & 2 & 90.0\\
+完整性·缺主诉 & 4 & 4 & 95.0\\
+完整性·缺查体 & 2 & 2 & 91.0\\
+完整性·缺主诉+查体 & 2 & 2 & 87.0\\
+三方一致·缺神经查体 & 4 & 4 & 96.0\\
+三方一致·缺影像 & 4 & 4 & 96.0\\
+事实支持率 & 6 & 6 & 98.0\\
+时间线 & 4 & 4 & 99.5\\
+书写规范 & 4 & 4 & 98.2\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+需要强调：该矩阵的期望发现项由与审查服务同源的规则谓词推导，属于\keyterm{确定性回归与一致性测试}，用于验证工程实现和受控缺陷检出，不等同于独立临床准确率。真实临床有效性仍需在脱敏真实病历上开展前瞻性、多中心评价。
+
+%=====================================================================
+\section{RAG 技术实现}
+%=====================================================================
+
+\subsection{总体架构}
+
+RAG 采用“主后端不加载模型、独立检索服务承载重资源”的架构：
+
+\begin{center}
+\small
+\fcolorbox{primary!35}{lightblue}{\parbox{0.92\textwidth}{
+主后端 API/Worker $\rightarrow$ \code{knowledge.service}（HTTP 代理 + Redis 缓存）\\
+$\rightarrow$ 独立 RAG 服务（FastAPI，bge-m3 / Chroma / BM25 / 字符 bigram / Kùzu）\\
+$\rightarrow$ 父块 + 命中子块 + 来源元数据
+}}
+\end{center}
+
+这样做的工程收益是：主 API 进程不必加载 PyTorch 与嵌入模型，检索服务可独立部署、扩缩容和重建索引；检索不可用时主流程可降级，不会拖垮病历书写。
+
+\subsection{父子块语料与索引构建}
+
+指南 PDF 先经过结构感知的父子分块：父块按标题层级与段落形成完整语义单元，子块按句子切分并记录 \code{parent_id}。子块用于精确检索与高亮，父块用于把完整上下文交给审查与展示。当前语料包含 3 部文档、1{,}318 个父块、18{,}915 个子块。
+
+索引构建产物包括：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item \textbf{Chroma 稠密索引}：bge-m3，CLS pooling + L2 归一化，最大长度 256，批大小 16，余弦距离；保存 18{,}915 个子块向量。
+  \item \textbf{BM25 稀疏索引}：对子块做 jieba 分词，构建 \code{BM25Okapi} 语料并持久化。
+  \item \textbf{字符 bigram 倒排}：用于中文精确短语召回，当前 70{,}815 个 bigram；查询时先交集倒排、再做逐字子串校验，按出现次数与文本长度排序。
+  \item \textbf{Kùzu 证据图}：保存 \code{Document}、\code{Chunk} 节点与 \code{CONTAINS}、\code{PARENT\_OF} 关系，支持父块回溯与证据链展示。
+  \item \textbf{manifest.json}：记录文档数、父块数、子块数、bigram 数与嵌入模型，作为索引版本与审计依据。
+\end{itemize}
+
+\subsection{查询展开与批量召回}
+
+审查以 S2 输出的非否定术语为起点，每个术语展开为“标准术语 + 检索关键词”，去重后最多 12 个查询；扩展查询在 RRF 计分时回落到标准术语，避免同一概念的不同说法稀释相关度。多查询通过 \code{/search/batch} 一次编码、一次 Chroma 多查询完成，减少模型调用与 HTTP 往返。
+
+\subsection{混合检索与 RRF 融合}
+
+单次查询同时执行三路召回，各取前 30：
+\begin{enumerate}[leftmargin=1.6em,itemsep=0.1em]
+  \item 稠密：bge-m3 子块向量与查询向量的余弦相似度；
+  \item 稀疏：BM25 对 jieba 分词的词项匹配；
+  \item 短语：字符 bigram 倒排 + 精确子串校验。
+\end{enumerate}
+三路结果按名次做 Reciprocal Rank Fusion：
+\begin{equation}
+\mathrm{RRF}(d)=\sum_{r\in\{\text{dense},\text{sparse},\text{phrase}\}}
+\frac{1}{k+\mathrm{rank}_r(d)+1},\qquad k=60 .
+\end{equation}
+融合后取候选若干，按 \code{parent_id} 聚合为父块，保留命中的子块 ID、子块文本与父块全文，形成“父块级依据 + 子块级高亮”。可选地启用 \code{bge-reranker-v2-m3} 交叉编码器重排，默认关闭以控制 CPU 时延。
+
+\subsection{审查级 RRF 相关度}
+
+审查把“每个病名查询”的父块名次视为一个有序列表，再做一次跨查询融合：
+\begin{equation}
+\mathrm{rel}(p)=\min\left(1,\;
+\frac{1}{M}\sum_{q\in Q}\frac{1}{k+\mathrm{rank}_q(p)+1}\right),
+\qquad M=\frac{|Q|}{k+1},
+\end{equation}
+其中 $Q$ 为查询集合，$M$ 为理论最大值。这样不同查询数量下相关度仍可比较。默认按 $\mathrm{rel}(p)\geq 0.12$ 过滤，取 Top-5 作为指南依据；展示标签按最终名次划分：前 40\% 为“高度相关”，40\%--80\% 为“部分相关”，其余为“不相关”。
+
+\subsection{可选的语义选择与联网兜底}
+
+在已通过阈值过滤的候选集内，可开启 S3.5 语义选择：文本模型只返回候选父块 ID 与理由，服务端做白名单校验与去重；非法 ID 不采纳，模型失败或输出越界时回退 RRF 结果。该能力默认关闭，避免增加不必要的模型依赖。
+
+当本地指南全部低于阈值且启用联网兜底时，系统抓取 A+ 医学百科对应病名的首段摘要，用 bge-m3 计算“查询—摘要”余弦相似度，默认阈值 0.2；命中摘要作为 \code{web:a-hospital.com} 来源的指南依据。联网失败记录 \code{web_unavailable}，仍无证据则记录 \code{no_evidence}。
+
+\subsection{缓存与版本失效}
+
+指南检索结果按
+\begin{center}
+\code{mrc:knowledge:\detokenize{<sha1(index_version|query|topk|doc|min_score)>}}
+\end{center}
+缓存，默认 TTL 300 秒。\code{index_version} 取自检索服务 \code{/health} 的 \code{active_release}，每 30 秒探测一次；微调模型激活、索引重建或回滚后版本变化，旧缓存自动失效，无需手工清理。Redis 不可用时按未命中处理并短暂退避，不影响主流程。文档记录的实测中，指南检索缓存命中由约 639 ms 降至约 10 ms。
+
+\subsection{可解释性与证据链}
+
+每次审查把召回过程写入 \code{ReasonablenessRecallQuery}：查询词、对应标准术语、查询类型（标准术语/检索关键词）、查询序号、命中子块、父块、分数与错误信息。前端据此渲染证据图：
+\begin{center}
+\small
+审查运行 $\rightarrow$ 病名/术语 $\rightarrow$ 查询 $\rightarrow$ 子块命中 $\rightarrow$ 父块 $\rightarrow$ 通过阈值的指南依据。
+\end{center}
+医生因此可以回答三个问题：这条提示来自哪个病名？命中了指南的哪一段？该段是否达到相关度阈值？
+
+\subsection{部署与边界}
+
+检索服务独立运行，启动时一次性加载嵌入模型、Chroma、BM25 与父块表，避免逐请求重复加载；支持批量查询、可选重排与发布版本热切换。索引路径含中文时，Chroma/Kùzu 的嵌入式存储在 Windows 上回退到纯 ASCII 临时目录，保证可运行。
+
+RAG 的边界同样明确：指南覆盖有限，OCR/人工转录可能带入错误；RRF 相关度只反映名次融合，不等同于临床正确性；联网摘要只作为兜底证据并标注来源；检索结果不会自动写入病历事实。
+
+%=====================================================================
+\section{领域嵌入模型微调技术实现}
+%=====================================================================
+
+\subsection{微调目标与边界}
+
+本项目的监督微调对象是\keyterm{检索嵌入模型}，不是生成大模型或 ASR。目标是缩小“临床查询/病名”与“院内指南片段”之间的分布差异，提升病名、小节标题与指南正文的向量对齐质量。项目不把微调当作临床正确性的替代：微调只改变召回排序，最终结论仍由规则、证据与医生确认共同约束。
+
+\subsection{训练对构造}
+
+训练对从指南子块自动构造：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.12em]
+  \item \textbf{query}：子块 \code{heading\_path} 的叶子标题，去掉“一、”“（1）”等编号前缀；
+  \item \textbf{positive}：子块正文；
+  \item 过滤标题少于 3 字、正文少于 8 字的样本；
+  \item 固定随机种子打乱；默认最多 2{,}000 个训练对、200 个评估对；
+  \item 按 \code{positive} 正文隔离训练集与评估集，避免同一正文同时出现在两侧造成泄漏。
+\end{itemize}
+这种构造把“指南小节标题”当作临床问题的近似，优点是无需人工标注、可随指南更新自动扩展；缺点是标题分布与真实医生提问仍有差距，因此需要用真实、脱敏的查询日志继续校准。
+
+\subsection{对比学习目标}
+
+查询与正例分别编码为 CLS 向量并做 L2 归一化，批内其他样本作为负例（in-batch negatives）：
+\begin{equation}
+\mathbf{q}_i=\frac{\mathrm{CLS}(E(q_i))}{\|\mathrm{CLS}(E(q_i))\|_2},\qquad
+\mathbf{d}_j=\frac{\mathrm{CLS}(E(d_j))}{\|\mathrm{CLS}(E(d_j))\|_2},
+\end{equation}
+\begin{equation}
+\mathcal{L}=-\frac{1}{B}\sum_{i=1}^{B}\log
+\frac{\exp(\mathbf{q}_i^{\top}\mathbf{d}_i/\tau)}
+{\sum_{j=1}^{B}\exp(\mathbf{q}_i^{\top}\mathbf{d}_j/\tau)},
+\qquad \tau=0.02 .
+\end{equation}
+该目标等价于 MultipleNegativesRankingLoss 的批内负例形式；编码方式与线上 \code{BGEM3Encoder} 保持一致（CLS pooling + L2 归一化），避免训练与推理不一致。
+
+\subsection{训练配置}
+
+\begin{table}[htbp]
+\centering
+\caption{领域嵌入微调默认配置}
+\label{tab:finetune}
+\small
+\begin{tabularx}{\textwidth}{@{}p{4.2cm} X@{}}
+\toprule
+\textbf{参数} & \textbf{默认值/说明}\\
+\midrule
+基座模型 & 当前生效的 bge-m3，可指定本地目录\\
+池化与归一化 & CLS pooling + L2 归一化\\
+优化器 & AdamW\\
+学习率 & $2\times10^{-5}$\\
+批大小 & 8\\
+最大长度 & 128\\
+轮数/步数 & 1 epoch，或由 \code{max\_steps} 覆盖\\
+预热与调度 & 10 步线性预热 + 余弦退火\\
+温度 & 0.02\\
+训练/评估对 & 最多 2{,}000 / 200\\
+运行环境 & CPU 可运行；冒烟模式 64 对、1 步、不保存\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{评估方法}
+
+在留出集上计算 \code{recall@10}：对每个查询，若其正例出现在相似度排序前 10 名即记为命中。训练前后使用同一编码与评估流程，输出 \code{baseline\_recall@10} 与 \code{finetuned\_recall@10}，并保留训练对数量、基座模型与耗时。该指标只衡量检索对齐，不等同于临床结论正确率；小语料微调还可能过拟合，需要在更多医院指南上复核。
+
+\subsection{发布、激活与回滚}
+
+微调产物与发布登记如下：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.1em]
+  \item 模型目录：\texttt{index/models/<version>/}；
+  \item 发布登记：\code{index/releases.json}；
+  \item 状态包括 \code{candidate}、\code{active}、\code{released}；
+  \item 记录 \code{model\_dir}、\code{base\_model}、\code{pairs}、\code{metrics}、\code{needs\_reindex}；
+  \item 激活新版本后必须运行 \code{build\_index.py} 重建索引，因为库中向量仍由旧模型编码；
+  \item 支持 \code{--rollback previous} 回滚到上一版本；
+  \item \code{/health} 返回 \code{active\_release}，知识缓存键包含该值，激活/回滚后缓存自然失效。
+\end{itemize}
+发布与命令行入口如下：
+\begin{itemize}[leftmargin=1.6em,itemsep=0.08em]
+  \item 启动微调：\texttt{POST /finetune}；
+  \item 查询任务：\texttt{GET /finetune/\{job\_id\}}；
+  \item 查看发布：\texttt{GET /releases}；
+  \item 激活版本：\texttt{POST /releases/\{version\}/activate}；
+  \item CLI：\code{--smoke}、\code{--register}、\code{--activate}、\code{--list}、\code{--rollback}。
+\end{itemize}
+
+\subsection{当前状态与限制}
+
+仓库默认使用基座 bge-m3，未提交已训练的微调权重或激活记录，因此本文\keyterm{不报告微调后的实际 recall 提升}，只给出可复现的训练、评估与发布方法。微调评估目前仅使用指南内部留出集，语料规模有限；真实临床查询分布、跨院指南差异和医生采纳率仍需进一步验证。生成模型与 ASR 未做监督微调，后续可在脱敏、合规数据上探索 SFT/DPO 或参数高效微调，并以临床终点而非单一文本相似度评估。
+
+%=====================================================================
+\section{创新点与可验证性}
+%=====================================================================
+
+\begin{enumerate}[leftmargin=1.8em,itemsep=0.2em]
+  \item \keyterm{证据约束的审查闭环}：从病历文本到病名、查询、子块、父块、指南与提示，链路可回放；无证据时明确“不知道”。
+  \item \keyterm{模型与确定性代码分工}：模型只做受约束的整合、术语拆分、候选选择与局部改写；阈值、权限、并发、评分和落库由代码控制。
+  \item \keyterm{父子块 + 三路召回 + RRF}：稠密、稀疏、短语三路互补，名次融合避免分数尺度不一致；父块回溯兼顾上下文完整性。
+  \item \keyterm{审查评分可解释}：六因子、严重度惩罚与权重公开可配置；红色仅用于高度错误嫌疑，避免“空白即错误”。
+  \item \keyterm{微调发布治理}：训练对自动构造、留出评估、候选登记、激活重建、回滚与缓存失效形成可审计闭环。
+  \item \keyterm{失败关闭}：无模型走规则、无检索说“不知道”、无引用不采纳、确认版只读留痕。
+\end{enumerate}
+
+可验证性方面，项目提供规则回归、审查 50 例测试、RAG 检索测试、端到端接口测试、发布/回滚测试和公开病例补全评测；关键配置、索引规模、缓存键与降级原因均可从运行结果中追溯。
+
+%=====================================================================
+\appendix
+\section{主要代码索引}
+%=====================================================================
+
+\begin{table}[htbp]
+\centering
+\caption{核心技术实现与代码位置}
+\small
+\begin{tabularx}{\textwidth}{@{}p{4.4cm} X@{}}
+\toprule
+\textbf{模块} & \textbf{代码位置}\\
+\midrule
+审查流水线与评分 & \code{backend/app/modules/reasonableness/service.py}\\
+RRF 与相关度 & \code{backend/app/modules/reasonableness/scoring.py}\\
+审查召回与查询展开 & \code{backend/app/modules/reasonableness/retrieval.py}\\
+指南语义选择 & \code{backend/app/modules/reasonableness/selection.py}\\
+证据图 & \code{backend/app/modules/reasonableness/recall_graph.py}\\
+检索代理与缓存 & \code{backend/app/modules/knowledge/service.py}\\
+索引构建 & \code{backend/app/modules/pdf检索/scripts/build_index.py}\\
+混合检索 & \code{backend/app/modules/pdf检索/scripts/search.py}\\
+字符 bigram 短语索引 & \code{backend/app/modules/pdf检索/scripts/lexical.py}\\
+领域微调 & \code{backend/app/modules/pdf检索/scripts/finetune.py}\\
+检索服务 API & \code{backend/app/modules/pdf检索/api.py}\\
+审查测试矩阵 & \code{backend/app/dev_review_suite.py}\\
+ & \code{backend/scripts/run_review_suite.py}\\
+50 例测试报告 & \code{backend/data/review_suite_report.md}\\
+公开病例评测 & \code{backend/evaluation/public_cases.json}\\
+审查前端 & \code{frontend/src/workstation/ReasonablenessPanel.vue}\\
+证据链前端 & \code{frontend/src/workstation/RecallChainGraph.vue}\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{复现命令}
+
+\begin{quote}
+\small\ttfamily
+\# 指南索引（在 backend/app/modules/pdf检索 下）\\
+python scripts/build\_index.py\\
+\\
+\# 微调冒烟与登记\\
+python scripts/finetune.py --smoke\\
+python scripts/finetune.py --max-pairs 2000 --max-steps 50 --register\\
+\\
+\# 激活并重建索引\\
+python scripts/finetune.py --activate \textit{<version>}\\
+python scripts/build\_index.py\\
+\\
+\# 50 例审查测试（在 backend 下）\\
+python scripts/run\_review\_suite.py --start 1 --count 50
+\end{quote}
+
+\section{关键配置常量}
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}p{6.0cm} p{3.4cm} X@{}}
+\toprule
+\textbf{配置} & \textbf{默认值} & \textbf{作用}\\
+\midrule
+\code{review_interval_seconds} & 300 & 审查周期（可按科室覆盖）\\
+\code{review_topk_children} & 10 & 每个查询的子块召回数\\
+\code{review_top_parents} & 5 & 指南父块 Top-5\\
+\code{review_recall_max_queries} & 12 & 查询展开上限\\
+\code{review_min_rrf} & 0.12 & RRF 相关度准入阈值\\
+\code{review_rerank_candidates} & 15 & 语义选择候选上限\\
+\code{review_agentic_rerank_enabled} & false & 是否启用语义重排\\
+\code{reasonableness_web_enable} & false & 是否启用联网兜底\\
+\code{reasonableness_web_sim_threshold} & 0.2 & 查询—摘要余弦阈值\\
+\code{knowledge_cache_ttl_seconds} & 300 & 指南缓存 TTL\\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\end{document}

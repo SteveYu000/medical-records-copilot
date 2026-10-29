@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 // RFC 7845 / RFC 3533: Opus packets share one Ogg stream; upload blocks are transport units.
 const crcTable = Array.from({ length: 256 }, (_, index) => {
   let crc = (index << 24) >>> 0

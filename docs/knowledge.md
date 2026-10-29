@@ -1,6 +1,6 @@
 # 指南检索（F-05）接入说明
 
-把 `modules/pdf检索` 的混合检索能力接入病历审查：审查流水线按病名检索院内指南，
+把 `app/modules/pdf检索` 的混合检索能力接入病历审查：审查流水线按病名检索院内指南，
 在“审查病历”页展示依据；指南内容不自动写入病历正文。
 
 ## 架构
@@ -8,11 +8,12 @@
 ```
 前端 ReasonablenessPanel（“审查病历”页）
    → 主后端 reasonableness 流水线 → knowledge.search（app/modules/knowledge）
-      → HTTP 调用独立检索服务（modules/pdf检索，PDF_RETRIEVAL_URL）
-         → bge-m3 稠密 + BM25 稀疏 → RRF 融合 → 父块回溯
+      → HTTP 调用独立检索服务（app/modules/pdf检索，PDF_RETRIEVAL_URL）
+         → 硅基流动 bge-m3 API 稠密 + BM25 稀疏 → RRF 融合 → 父块回溯
 ```
 
 主后端**不**在本进程加载 bge-m3/Chroma，仅做 HTTP 代理（依赖轻、可独立部署；检索服务不可用时返回 503）。
+检索服务同样不加载本地 torch 模型，向量与可选重排通过 `SILICONFLOW_API_KEY` 调用硅基流动。
 
 ## 后端接口（`app/modules/knowledge/`）
 
@@ -52,15 +53,23 @@
 ## 运行检索服务
 
 ```bash
-cd modules/pdf检索
-python scripts/build_index.py                 # 首次或数据更新后建库
+cd app/modules/pdf检索
+python scripts/build_index.py                 # 首次或数据更新后建库（调用硅基流动 API）
 python -m uvicorn api:app --host 127.0.0.1 --port 8077
 ```
 
-主后端按 `.env` 的 `PDF_RETRIEVAL_URL` 访问该服务。
+主后端按 `.env` 的 `PDF_RETRIEVAL_URL` 访问该服务。检索服务从项目根目录 `.env` 读取
+`SILICONFLOW_API_KEY`（也支持同名环境变量）；未配置时 `/search` 与 `/embed` 返回 502。
+
+容器首次启动时 `rag_index` 卷为空，需要先建库：
+
+```bash
+docker compose run --rm rag python scripts/build_index.py
+```
 
 ## 注意
 
-- 检索服务与主后端的依赖不同（前者含 torch/transformers/chromadb），建议独立进程/容器运行。
-- Windows 下 Chroma/Kùzu 需要纯 ASCII 路径，`modules/pdf检索/scripts/common.py` 已做临时目录回退。
-- 若上传了新指南或微调了模型，需重建索引后再检索。
+- 检索服务与主后端的依赖不同（前者含 chromadb/kuzu/httpx），建议独立进程/容器运行。
+- 稠密向量与可选重排调用硅基流动 API，检索服务不再加载 torch/transformers。
+- Windows 下 Chroma/Kùzu 需要纯 ASCII 路径，`app/modules/pdf检索/scripts/common.py` 已做临时目录回退。
+- 若上传了新指南或更换了嵌入模型，需重建索引后再检索。

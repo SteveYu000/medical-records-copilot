@@ -18,7 +18,7 @@ def source_path():
     setting = get_settings().document_local_knowledge_path.strip()
     if setting:
         return Path(setting).resolve()
-    config_path = Path(__file__).resolve().parents[3] / "modules" / "pdf检索" / "config.json"
+    config_path = Path(__file__).resolve().parents[1] / "pdf检索" / "config.json"
     try:
         config = json.loads(config_path.read_text(encoding="utf-8-sig"))
         return (config_path.parent / config["chunk_source"]).resolve()

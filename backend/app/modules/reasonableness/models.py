@@ -20,6 +20,10 @@ class ReasonablenessRun(Base):
     factor_scores: Mapped[list] = mapped_column(JSON, default=list)
     evidence_graph: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     exam_comparison: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    selection: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    history_timeline: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    history_evidence: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    imaging_evidence: Mapped[list | None] = mapped_column(JSON, nullable=True)
     degraded: Mapped[bool] = mapped_column(Boolean, default=False)
     degrade_reason: Mapped[str | None] = mapped_column(String(80))
     model_id: Mapped[str | None] = mapped_column(String(80))
@@ -60,6 +64,22 @@ class ReasonablenessGuideline(Base):
     scores: Mapped[list] = mapped_column(JSON, default=list)
     seeds: Mapped[list] = mapped_column(JSON, default=list)
     low_confidence: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class ReasonablenessRecallQuery(Base):
+    """S3 召回链路快照：病名 → 查询 → 命中子块（用于前端图形化追溯）。"""
+
+    __tablename__ = "reasonableness_recall_queries"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    run_id: Mapped[str] = mapped_column(ForeignKey("reasonableness_runs.id"), index=True)
+    scope: Mapped[str] = mapped_column(String(12), default="current")
+    term: Mapped[str] = mapped_column(String(80), index=True)
+    query: Mapped[str] = mapped_column(String(120))
+    query_kind: Mapped[str] = mapped_column(String(16), default="standard")
+    query_index: Mapped[int] = mapped_column(Integer, default=0)
+    hit_count: Mapped[int] = mapped_column(Integer, default=0)
+    error: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    hits: Mapped[list] = mapped_column(JSON, default=list)
 
 
 class ReasonablenessFinding(Base):

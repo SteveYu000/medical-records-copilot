@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { COMPLETION_DEADLINE_MS, CompletionCoordinator } from './coordinator'
 import { cancelCompletion, candidateStreamRequest, continuationRequest } from './client'

@@ -50,6 +50,15 @@ flowchart LR
 
 **幂等**：键为 `(document_id, state_version = document.revision)`；`force` 时先删旧 run 及其子表再重算（避免唯一约束冲突）。
 
+## 影像证据（循证闭环）
+
+- `imaging/service.review_bundle` 只返回 `status=confirmed` 的影像；草稿/已拒绝不进入审查。
+- `_build_findings` 用已确认影像替代纯文本正则：有影像不再误报 `triad_missing_imaging`；
+  诊断「脑出血/脑梗死」与影像「未见出血/未见梗死」冲突时生成 `triad_imaging_conflict`（红）；
+  降级/低质量影像生成 `imaging_degraded`（黄）。
+- 审查结果落库 `imaging_evidence` 快照；证据图新增 `source=imaging`、`type=imaging` 节点。
+- 影像结论只有显式 `import-fact` 后才成为 `ClinicalFact(status=pending)`，再由医生在事实核对中确认。
+
 ## 分级与评分
 
 **红色（red）只用于「高度错误嫌疑」**——明确矛盾、患者信息不符、或与已确认事实/证据直接冲突（法律风险）；「字段空白/未记录」一律 yellow。
@@ -73,7 +82,7 @@ flowchart LR
 - `scoring.rrf_score_parents` 做 **RRF 融合**，再**按 RRF 相关度阈值 `review_min_rrf`（默认 0.12）过滤**，取 Top-5。过滤只看 RRF 指标，不看稠密分数。
 - 全部低于阈值且 `REASONABLENESS_WEB_ENABLE=true` → **二级爬虫检索（移植 HyKGE `utils/search_web`）**：抓取 **A+医学百科**（`a-hospital.com/w/{病名}`）首段摘要，用 `knowledge.embed` 做“查询—摘要” cosine 过滤（`reasonableness_web_sim_threshold`，默认 **0.2**），命中摘要作为「指南依据」（`doc_id=web:a-hospital.com`）。
 - 仍为空 → 记 `no_evidence`，提示「未检索到 RRF 相关度不低于阈值的指南依据 —— **不知道**」；web 失败记 `web_unavailable`。
-- 实现：`reasonableness/web_search.py`（`WebSearcher` 抓取 + `EncyclopediaDictionary` 缓存）、`service._web_guidelines`；检索服务 `/embed` 提供向量（`modules/pdf检索/api.py`）。
+- 实现：`reasonableness/web_search.py`（`WebSearcher` 抓取 + `EncyclopediaDictionary` 缓存）、`service._web_guidelines`；检索服务 `/embed` 提供向量（`app/modules/pdf检索/api.py`）。
 
 ## 触发与接口
 
@@ -89,7 +98,7 @@ flowchart LR
 
 ## 降级与边界
 
-`degrade_reason` 记录限制：`model_unavailable`（未接文本模型，走规则）、`history_unavailable`（无既往病历）、`retrieval_unavailable`（RAG 不可用）、`no_evidence`（无依据 → 不知道）。原则：**只依据输入与检索证据，无依据不臆断**；确认版/历史版只读；AI 不阻断提交。
+`degrade_reason` 记录限制：`model_unavailable`（未接文本模型，走规则）、`history_unavailable`（无既往病历）、`retrieval_unavailable`（RAG 不可用）、`imaging_unavailable`（影像证据读取失败）、`no_evidence`（无依据 → 不知道）。原则：**只依据输入与检索证据，无依据不臆断**；确认版/历史版只读；AI 不阻断提交。
 
 ## 前端
 

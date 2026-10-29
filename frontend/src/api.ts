@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+// SPDX-License-Identifier: AGPL-3.0-only
+
 export class ApiError extends Error {
   constructor(public status: number, message: string, public details: Record<string, unknown> = {}) {
     super(message)
@@ -58,10 +61,15 @@ export interface Review {
   confirmation: { actor_id: string; created_at: number } | null; suggestions: Suggestion[];
   history: { id: string; number: number; author_id: string; created_at: number }[];
 }
+export interface ImagingConfig {
+  available: boolean; model: string; explicit_vision_model: boolean;
+  output_format: string; max_bytes: number; max_dimension: number;
+}
 export interface RuntimeConfig {
   asr_provider: string; text_model_provider: string; text_model_protocol?: string;
   asr_model?: string; asr_api_configured?: boolean;
   max_recording_seconds: number; max_pending_bytes: number;
+  imaging?: ImagingConfig;
 }
 export interface ReasonablenessTerm {
   id: string; std_term: string; raw_text: string; category: string; negated: boolean; certainty: string;
@@ -85,7 +93,26 @@ export interface EvidenceGraphNode {
   similarity: number | null; similarity_label: string | null; ref: string | null;
 }
 export interface EvidenceGraphEdge { from: string; to: string; relation: string; label: string }
-export interface EvidenceGraph { mode: 'ai' | 'rule'; summary: string; nodes: EvidenceGraphNode[]; edges: EvidenceGraphEdge[] }
+export interface EvidenceGraph { mode: 'ai' | 'rule' | 'recall'; summary: string; nodes: EvidenceGraphNode[]; edges: EvidenceGraphEdge[] }
+export interface RecallQuery {
+  term: string; query: string; query_kind: 'standard' | 'retrieval_key' | string;
+  scope: 'current' | 'history' | string; query_index: number; hit_count: number; error: string | null;
+}
+export interface HistoryTimelineItem {
+  encounter_id: string; department: string; admitted_at: string; discharged_at: string | null;
+  document_id: string; document_type: string; document_label: string; revision: number;
+  confirmed_at: number; text: string; sequence: number; days_before_current: number | null;
+}
+export interface HistoryGuideline {
+  parent_chunk_id: string; doc_id: string | null; heading_path: string | null;
+  relevance: number; relevance_label: string; matched_child_ids: string[]; matched_child_texts: string[];
+}
+export interface HistoryEvidence {
+  queries: string[]; guidelines: HistoryGuideline[]; error: string | null;
+}
+export interface RecallChain extends EvidenceGraph {
+  run_id: string; queries: RecallQuery[];
+}
 
 export interface ExamSource { kind: string; ref: string; quote: string; label: string }
 export interface ExamValue {
@@ -106,6 +133,16 @@ export interface ExamComparison {
   items: ExamComparisonItem[]; questions: ExamQuestion[];
 }
 
+export interface ImagingEvidence {
+  id: string; kind: string; model_id: string | null; prompt_version: string; sha256: string;
+  findings: string; impression: string; quality: string; status: string; degraded: boolean;
+  created_at: number; reviewed_at: number | null;
+}
+export interface SelectionMeta {
+  enabled: boolean; mode: 'rrf' | 'rrf_fallback' | 'agentic'; model_id: string | null;
+  candidates: string[]; selected: string[]; reasons: Record<string, string>;
+  error: string | null; duration_ms: number;
+}
 export interface FactorScore { factor: string; score: number; reason: string }
 export interface ReasonablenessRun {
   id: string; encounter_id: string; document_id: string; state_version: number; total_score: number;
@@ -115,17 +152,25 @@ export interface ReasonablenessRun {
   guidelines: ReasonablenessGuideline[]; findings: ReasonablenessFinding[];
   exam_comparison?: ExamComparison | null;
   evidence_graph?: EvidenceGraph;
+  selection?: SelectionMeta | null;
+  history_timeline?: HistoryTimelineItem[] | null;
+  history_evidence?: HistoryEvidence | null;
+  imaging_evidence?: ImagingEvidence[] | null;
   provenance?: {
-    findings_engine: string; finding_sources: Record<string, number>; guideline_sources: Record<string, number>;
+    findings_engine: string; model_review_enabled?: boolean;
+    finding_sources: Record<string, number>; guideline_sources: Record<string, number>;
     similarity: Record<string, { method: string; field: string; range: number[]; threshold: number | null }>;
     text_model: { id: string | null; role: string }; web_search_enabled: boolean;
+    imaging_sources?: number;
   };
 }
 
 export const getReasonableness = (documentId: string) =>
   api<ReasonablenessRun | null>('/documents/' + documentId + '/reasonableness')
 export const runReasonableness = (documentId: string) =>
-  api<ReasonablenessRun>('/documents/' + documentId + '/reasonableness', { method: 'POST' }, 120000)
+  api<ReasonablenessRun>('/documents/' + documentId + '/reasonableness', { method: 'POST' }, 300000)
+export const getReasonablenessRecall = (runId: string) =>
+  api<RecallChain>('/reasonableness/runs/' + runId + '/recall')
 export const decideReasonablenessFinding = (findingId: string, status: string) =>
   api<ReasonablenessFinding>('/reasonableness/findings/' + findingId, json('PATCH', { review_status: status }))
 export const decideReasonablenessQuestion = (runId: string, target: string, status: string, note?: string) =>
@@ -133,25 +178,35 @@ export const decideReasonablenessQuestion = (runId: string, target: string, stat
     json('PATCH', { status, note }))
 
 export interface ImagingStudy {
-  id: string; encounter_id: string; kind: string; filename: string; model_id: string | null;
-  findings: string; impression: string; degraded: boolean; created_at: number;
+  id: string; encounter_id: string; document_id: string | null; kind: string; filename: string;
+  note: string; model_id: string | null; prompt_version: string; request_id: string;
+  sha256: string; mime: string; width: number; height: number; original_width: number;
+  original_height: number; bytes: number; findings: string; impression: string; quality: string;
+  status: 'draft' | 'confirmed' | 'rejected' | string; degraded: boolean; error_code: string;
+  latency_ms: number; reviewed_at: number | null; created_at: number;
 }
-export interface ImagingAnalysis { study: ImagingStudy; text: string }
+export interface ImagingAnalysis { study: ImagingStudy; text: string; reused: boolean }
+export interface ImportedFact {
+  id: string; encounter_id: string; statement: string; section: string; concept: string;
+  status: string; source: Record<string, unknown>; created_at: number;
+}
 
 // 影像输入：原始二进制 body（避免 multipart 依赖），元数据走查询参数。
-export async function analyzeImaging(encounterId: string, file: File, kind: string): Promise<ImagingAnalysis> {
-  const query = new URLSearchParams({ kind, filename: file.name })
-  const response = await fetch('/api/encounters/' + encounterId + '/imaging?' + query.toString(), {
-    method: 'POST', credentials: 'same-origin', body: file,
+export async function analyzeImaging(encounterId: string, file: File, kind: string, note = '',
+  documentId?: string): Promise<ImagingAnalysis> {
+  const query = new URLSearchParams({ kind, filename: file.name, note })
+  if (documentId) query.set('document_id', documentId)
+  return api<ImagingAnalysis>('/encounters/' + encounterId + '/imaging?' + query.toString(), {
+    method: 'POST', body: file,
     headers: { 'Content-Type': file.type || 'application/octet-stream' },
-  })
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}))
-    const detail = body.detail ?? {}
-    throw new ApiError(response.status, typeof detail === 'string' ? detail : detail.message ?? `影像分析失败 (${response.status})`, detail)
-  }
-  return await response.json() as ImagingAnalysis
+  }, 120000)
 }
+export const listImaging = (encounterId: string) =>
+  api<ImagingStudy[]>('/encounters/' + encounterId + '/imaging')
+export const decideImaging = (studyId: string, status: 'confirmed' | 'rejected') =>
+  api<ImagingStudy>('/imaging/' + studyId + '/decision', json('POST', { status }))
+export const importImagingFact = (studyId: string) =>
+  api<ImportedFact>('/imaging/' + studyId + '/import-fact', { method: 'POST' })
 
 export interface AdminUser extends User { active: boolean }
 export interface AdminUserList { items: AdminUser[]; total: number }

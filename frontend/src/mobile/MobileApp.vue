@@ -1,3 +1,8 @@
+<!--
+SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
+SPDX-License-Identifier: AGPL-3.0-only
+-->
+
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import {
@@ -7,6 +12,7 @@ import {
 import type { ClinicalDocument, SectionId } from '../completion/types'
 import { useWorkspace } from '../workstation/useWorkspace'
 import Icon from '../workstation/Icon.vue'
+import LicenseLinks from '../components/LicenseLinks.vue'
 
 type Screen = 'patients' | 'capture' | 'edit' | 'review' | 'drafts' | 'me'
 interface DocItem { id: string; document_type: string; revision: number; updated_at: number; round_id: string | null }
@@ -369,6 +375,7 @@ onUnmounted(() => { if (clockTimer) clearInterval(clockTimer) })
         <button class="mn-primary" :disabled="busy || ws.authBusy.value" @click="doLogin">{{ busy || ws.authBusy.value ? '正在登录…' : '登录' }}</button>
         <p class="mn-foot">测试账号 doctor · 密码 demo-change-me</p>
         <p v-if="notice" class="mn-error" role="alert">{{ notice }}</p>
+        <LicenseLinks />
       </section>
 
       <template v-else>
@@ -587,6 +594,7 @@ onUnmounted(() => { if (clockTimer) clearInterval(clockTimer) })
           </div>
           <button class="mn-secondary full" @click="refreshPatients">刷新授权患者</button>
           <button class="mn-secondary full" @click="doLogout"><Icon name="log-out" />退出登录</button>
+          <LicenseLinks />
           <p v-if="notice" class="mn-error" role="alert">{{ notice }}</p>
         </section>
       </template>
