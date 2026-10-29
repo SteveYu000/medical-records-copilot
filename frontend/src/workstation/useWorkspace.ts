@@ -7,6 +7,7 @@ import { api, json, type User, type Encounter, type Round, type Recording, type 
   type Transcript, type Review, type Suggestion, type RuntimeConfig } from '../api'
 import { prepareCapture, type Capture } from '../audio/recorder'
 import { ChunkUploader, type UploadProgress } from '../audio/uploader'
+import { randomUuid } from '../utils/uuid'
 import type AudioPlayback from '../audio/AudioPlayback.vue'
 
 export function useWorkspace() {
@@ -112,7 +113,7 @@ async function selectPatient(selected: Encounter) {
 
 async function newRound() {
   if (!patient.value) return
-  const key = crypto.randomUUID()
+  const key = randomUuid()
   const item = await api<Round>('/rounds', json('POST', { encounter_id: patient.value.id, client_key: key }))
   rounds.value.unshift(item)
   await selectRound(item)
@@ -164,7 +165,7 @@ async function startRecording() {
     // Prepare microphone/encoder before creating the server recording. A denied mic creates no empty segment.
     capture = await prepareCapture(data => uploader!.enqueue(data), failCapture, config.value.max_recording_seconds)
     const item = await api<Recording>('/recordings', json('POST', {
-      round_id: currentRound.value.id, client_key: crypto.randomUUID(), codec: 'opus', bitrate: 64000,
+      round_id: currentRound.value.id, client_key: randomUuid(), codec: 'opus', bitrate: 64000,
       application: 'voip', channels: 1, format: 'ogg',
     }))
     resetRecordingView(); currentRecording.value = item

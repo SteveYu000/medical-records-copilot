@@ -13,6 +13,7 @@ import type { ClinicalDocument, SectionId } from '../completion/types'
 import { useWorkspace } from '../workstation/useWorkspace'
 import Icon from '../workstation/Icon.vue'
 import LicenseLinks from '../components/LicenseLinks.vue'
+import { randomUuid } from '../utils/uuid'
 
 type Screen = 'patients' | 'capture' | 'edit' | 'review' | 'drafts' | 'me'
 interface DocItem { id: string; document_type: string; revision: number; updated_at: number; round_id: string | null }
@@ -211,7 +212,7 @@ async function organize() {
       '/documents/' + target.id + '/organize', json('POST', {
         expected_revision: target.revision,
         expected_input_revision: saved!.input_revision,
-        request_key: crypto.randomUUID(),
+        request_key: randomUuid(),
       }), 150000)
     doc.value = result.document; syncSections(result.document)
     localInfo.value = '已整理为草稿，抽取 ' + result.generation.fact_count + ' 条事实，请核对。'

@@ -10,6 +10,7 @@ import type { ClinicalDocument, DocumentConfirmation } from '../completion/types
 import RecordingPanel from './RecordingPanel.vue'
 import NormalizationReview from './NormalizationReview.vue'
 import Icon from './Icon.vue'
+import { randomUuid } from '../utils/uuid'
 import type { useWorkspace } from './useWorkspace'
 
 const props = defineProps<{ workspace: ReturnType<typeof useWorkspace>; document: ClinicalDocument | null;
@@ -76,7 +77,7 @@ async function generateDocument() {
       throw new Error('病历尚未就绪，请稍后重试')
     }
     const context = [doc.id, doc.revision, currentRound.value!.input_revision].join('/')
-    if (generationRequest?.context !== context) generationRequest = { context, key: crypto.randomUUID() }
+    if (generationRequest?.context !== context) generationRequest = { context, key: randomUuid() }
     const result = await api<{ document: ClinicalDocument; generation: { fact_count: number; warnings: string[] } }>(
       '/documents/' + doc.id + '/organize', json('POST', {
         expected_revision: doc.revision, expected_input_revision: currentRound.value!.input_revision,

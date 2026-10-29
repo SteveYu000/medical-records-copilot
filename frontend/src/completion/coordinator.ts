@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 SteveYu000, happiness-hash and all contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { randomUuid } from '../utils/uuid'
 import { cancelCompletion, candidateStreamRequest, continuationRequest } from './client'
 import type { Candidate, CompletionResult, Context, RequestContext } from './types'
 
@@ -16,7 +17,7 @@ interface Callbacks {
 }
 
 export class CompletionCoordinator {
-  readonly sessionId = crypto.randomUUID()
+  readonly sessionId = randomUuid()
   inputSeq = 0
   localVersion = 0
   composing = false
@@ -67,7 +68,7 @@ export class CompletionCoordinator {
   dispose() { this.cancel(); this.disposed = true }
 
   private body(context: Context, budget = COMPLETION_DEADLINE_MS): RequestContext {
-    return { ...context, request_id: crypto.randomUUID(), remaining_budget_ms: Math.max(1, Math.floor(budget)) }
+    return { ...context, request_id: randomUuid(), remaining_budget_ms: Math.max(1, Math.floor(budget)) }
   }
   private controller(body: RequestContext) {
     const controller = new AbortController(); this.controllers.set(body.request_id, controller)
