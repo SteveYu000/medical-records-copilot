@@ -4,17 +4,17 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   decideReasonablenessFinding, decideReasonablenessQuestion, getReasonableness,
   getReasonablenessRecall, runReasonableness,
-  type EvidenceGraphEdge, type EvidenceGraphNode,
   type ExamComparisonItem, type ExamQuestion,
   type ReasonablenessFinding, type ReasonablenessRun,
   type RecallChain,
 } from '../api'
 import type { ClinicalDocument } from '../completion/types'
 import RecallChainGraph from './RecallChainGraph.vue'
+import EvidenceStarGraph from './EvidenceStarGraph.vue'
 import { factorLabels, findingEvidence, reviewAnchors, reviewCardId, severityLabels, sortFindings } from '../review/annotations'
 
 const props = defineProps<{ documentId?: string; document?: ClinicalDocument | null; activeFindingIds?: string[];
@@ -33,7 +33,6 @@ let requestVersion = 0
 watch(busy, value => emit('busy', value), { flush: 'sync' })
 onUnmounted(() => { requestVersion++; emit('busy', false); emit('reviewChanged', null) })
 watch(run, value => emit('reviewChanged', value), { immediate: true })
-const severityLabel: Record<string, string> = { red: '红色·法律风险强提醒', yellow: '黄色·完整性警告', green: '绿色·规范性提示' }
 const degradeLabels: Record<string, string> = {
   model_unavailable: '规则模式（未接文本模型）', history_unavailable: '无既往病历（仅按本次）',
   retrieval_unavailable: '指南检索不可用', no_evidence: '无达到阈值的指南依据',
@@ -56,67 +55,7 @@ const selectionLabel = computed(() => {
   if (meta.mode === 'rrf_fallback') return `RRF 回退${meta.error ? '（' + meta.error + '）' : ''}`
   return meta.enabled ? 'RRF（模型不可用）' : 'RRF（未启用语义选择）'
 })
-const expanded = ref<Set<string>>(new Set())
 const graph = computed(() => run.value?.evidence_graph ?? null)
-const nodeMap = computed(() => new Map((graph.value?.nodes ?? []).map(node => [node.id, node])))
-const childMap = computed(() => {
-  const result = new Map<string, { node: EvidenceGraphNode; edge: EvidenceGraphEdge }[]>()
-  for (const edge of graph.value?.edges ?? []) {
-    const node = nodeMap.value.get(edge.to)
-    if (!node) continue
-    const list = result.get(edge.from) ?? []
-    list.push({ node, edge })
-    result.set(edge.from, list)
-  }
-  return result
-})
-const graphRoots = computed(() => {
-  const nodes = graph.value?.nodes ?? []
-  const incoming = new Set((graph.value?.edges ?? []).map(edge => edge.to))
-  const roots = nodes.filter(node => !incoming.has(node.id))
-  return roots.length ? roots : nodes.filter(node => node.type === 'conclusion' || node.type === 'finding').slice(0, 1)
-})
-const graphRows = computed(() => {
-  const rows: { node: EvidenceGraphNode; depth: number; edgeLabel: string; hasChildren: boolean }[] = []
-  const seen = new Set<string>()
-  const walk = (id: string, depth: number, edgeLabel: string) => {
-    if (seen.has(id)) return
-    const node = nodeMap.value.get(id)
-    if (!node) return
-    seen.add(id)
-    const children = childMap.value.get(id) ?? []
-    rows.push({ node, depth, edgeLabel, hasChildren: children.length > 0 })
-    if (!expanded.value.has(id)) return
-    for (const child of children) {
-      walk(child.node.id, depth + 1, child.edge.label || relationLabel(child.edge.relation))
-    }
-  }
-  for (const root of graphRoots.value) walk(root.id, 0, '')
-  return rows
-})
-const sourceLabels: Record<string, string> = {
-  hardcoded_rule: '硬编码规则', clinical_text: '病历原文', knowledge_base: '本地知识库',
-  web_search: '网络检索', history: '既往病历', imaging: '影像证据', text_model: '文本模型',
-}
-const relationLabels: Record<string, string> = {
-  derived_from: '规则推导', supported_by: '原文支持', retrieved_from: '检索命中',
-  references: '引用', contradicts: '既往史对照', applies_to: '适用于', contains: '包含',
-}
-function sourceLabel(value: string) { return sourceLabels[value] || value }
-function relationLabel(value: string) { return relationLabels[value] || value }
-function toggleNode(id: string) {
-  const next = new Set(expanded.value)
-  if (next.has(id)) next.delete(id); else next.add(id)
-  expanded.value = next
-}
-function expandAll() { expanded.value = new Set((graph.value?.nodes ?? []).map(node => node.id)) }
-function collapseAll() { expanded.value = new Set(graphRoots.value.map(node => node.id)) }
-watch(graph, value => {
-  const roots = graphRoots.value.map(node => node.id)
-  const branches = (value?.nodes ?? []).filter(node => node.type === 'query' || node.type === 'conclusion')
-    .map(node => node.id)
-  expanded.value = new Set([...roots, ...branches])
-}, { immediate: true })
 
 async function load() {
   if (!props.documentId) return
@@ -160,10 +99,6 @@ async function loadRecall() {
     const result = await getReasonablenessRecall(run.value.id)
     if (version !== requestVersion) return
     recall.value = result
-    if (recallOpen.value) {
-      await nextTick()
-      recallGraph.value?.resetView()
-    }
   } catch (caught) {
     if (version === requestVersion) recallError.value = (caught as Error).message
   } finally {
@@ -171,12 +106,8 @@ async function loadRecall() {
   }
 }
 
-async function toggleRecall() {
+function toggleRecall() {
   recallOpen.value = !recallOpen.value
-  if (recallOpen.value) {
-    await nextTick()
-    recallGraph.value?.resetView()
-  }
 }
 function expandRecall() { recallGraph.value?.expandAll() }
 function collapseRecall() { recallGraph.value?.collapseAll() }
@@ -447,30 +378,13 @@ defineExpose({ execute, focusFinding })
         既往召回失败：{{ run.history_evidence.error }}</p>
     </section>
 
-    <!-- 证据链逻辑图 -->
+    <!-- 证据链三维星图 -->
     <section class="reason-graph">
-      <div class="section-heading"><h3>证据链 · 逻辑图</h3>
+      <div class="section-heading"><h3>证据链 · 3D 星图</h3>
         <span v-if="graph" class="badge badge-neutral">{{ graph.mode === 'ai' ? 'AI 生成 · JSON Schema 约束' : '规则生成' }}</span>
-        <div class="graph-actions">
-          <button class="text-button" :disabled="!graph" @click="expandAll">全部展开</button>
-          <button class="text-button" :disabled="!graph" @click="collapseAll">全部收起</button>
-        </div>
       </div>
       <p v-if="graph?.summary" class="muted">{{ graph.summary }}</p>
-      <div v-if="graphRows.length" class="graph-list">
-        <div v-for="row in graphRows" :key="row.node.id + ':' + row.depth" class="graph-row"
-             :style="{ paddingLeft: (6 + row.depth * 16) + 'px' }">
-          <button v-if="row.hasChildren" class="graph-toggle" @click="toggleNode(row.node.id)"
-                  :aria-label="expanded.has(row.node.id) ? '收起' : '展开'">{{ expanded.has(row.node.id) ? '−' : '+' }}</button>
-          <span v-else class="graph-bullet">·</span>
-          <span v-if="row.edgeLabel" class="graph-edge">{{ row.edgeLabel }}</span>
-          <span class="graph-label" :class="'type-' + row.node.type">{{ row.node.label }}</span>
-          <span class="badge badge-neutral">{{ sourceLabel(row.node.source) }}</span>
-          <span v-if="row.node.similarity !== null && row.node.similarity > 0" class="badge badge-blue">{{ row.node.similarity_label || '相似度' }} {{ Math.round(row.node.similarity * 100) }}%</span>
-          <span v-if="row.node.severity !== 'info'" class="badge" :class="row.node.severity === 'red' ? 'badge-amber' : row.node.severity === 'yellow' ? 'badge-neutral' : 'badge-mint'">{{ severityLabel[row.node.severity] || row.node.severity }}</span>
-          <span v-if="row.node.detail" class="graph-detail">{{ row.node.detail }}</span>
-        </div>
-      </div>
+      <EvidenceStarGraph v-if="graph?.nodes.length" :graph="graph" />
       <p v-else class="muted">暂无证据链，运行审查后生成。</p>
     </section>
 
@@ -565,19 +479,6 @@ defineExpose({ execute, focusFinding })
 .section-toggle span.open { transform: rotate(90deg); }
 .section-toggle:hover { color: var(--blue); }
 .graph-page-button { color: #2455f5; font-weight: 600; }
-.graph-list { max-height: 420px; overflow: auto; border-top: 1px dashed #e3e7ed; margin-top: 6px; padding-top: 4px; }
-.graph-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px; padding-top: 2px; padding-bottom: 2px;
-  border-left: 1px dotted #dfe4ea; margin-left: 2px; line-height: 1.5; font-size: 12px; }
-.graph-toggle { width: 18px; height: 18px; padding: 0; border: 1px solid #cfd6df; border-radius: 4px;
-  background: #fff; color: #4b5563; line-height: 1; cursor: pointer; }
-.graph-bullet { width: 18px; text-align: center; color: #9aa3ad; }
-.graph-edge { color: #8a94a0; font-size: 11px; }
-.graph-label { font-weight: 600; }
-.type-finding { color: #b03a2e; } .type-rule { color: #5d6d7e; } .type-evidence { color: #2e6da4; }
-.type-guideline { color: #8a6d3b; } .type-term { color: #1e8449; } .type-history { color: #7d3c98; }
-.type-imaging { color: #0f766e; }
-.type-conclusion { color: #1f2d3d; } .type-query { color: #4a5568; }
-.graph-detail { flex-basis: 100%; margin-left: 24px; color: #6b7480; font-size: 11px; }
 .reason-noev { color: #8a6d3b; background: #fdf3d7; border-radius: 6px; padding: 6px 8px; font-size: 12px; }
 .history-timeline { border: 1px solid var(--line, #e3e3e3); border-radius: 8px; padding: 8px 10px; }
 .history-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }

@@ -6,10 +6,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import type { EvidenceGraphEdge, EvidenceGraphNode, RecallChain } from '../api'
+import { fitBounds } from '../graphs/geometry'
 
 const props = defineProps<{ chain: RecallChain; fill?: boolean }>()
 
-const MIN_SCALE = 0.3
+const MIN_SCALE = 0.01
 const MAX_SCALE = 2.6
 const maximized = ref(false)
 const viewportWidth = ref(window.innerWidth)
@@ -76,6 +77,11 @@ const panY = ref(0)
 const viewport = ref<HTMLElement | null>(null)
 const dragging = ref(false)
 let drag: { pointerId: number; startX: number; startY: number; panX: number; panY: number } | null = null
+let userAdjusted = false
+let resizeObserver: ResizeObserver | undefined
+let fitFrame = 0
+let lastWidth = 0
+let lastHeight = 0
 
 const nodeById = computed(() => new Map(props.chain.nodes.map(node => [node.id, node])))
 const outgoing = computed(() => {
@@ -296,14 +302,17 @@ function setScale(next: number, centerX?: number, centerY?: number) {
   scale.value = target
 }
 function zoomIn() {
+  userAdjusted = true
   const element = viewport.value
   setScale(scale.value * 1.18, element ? element.clientWidth / 2 : undefined, element ? element.clientHeight / 2 : undefined)
 }
 function zoomOut() {
+  userAdjusted = true
   const element = viewport.value
   setScale(scale.value / 1.18, element ? element.clientWidth / 2 : undefined, element ? element.clientHeight / 2 : undefined)
 }
 function fit() {
+  userAdjusted = false
   const element = viewport.value
   if (!element) return
   const width = element.clientWidth
@@ -320,29 +329,23 @@ function fit() {
   const maxY = Math.max(...positions.map(position => position.y)) + m.nodeH
   const contentWidth = Math.max(1, maxX - minX)
   const contentHeight = Math.max(1, maxY - minY)
-  const next = clampScale(Math.min((width - 48) / contentWidth, (height - 48) / contentHeight, 1.8))
-  scale.value = next
-  // Center the visible node bounds, not the padded SVG stage.
-  panX.value = width / 2 - ((minX + maxX) / 2) * next
-  panY.value = height / 2 - ((minY + maxY) / 2) * next
+  const view = fitBounds({ x: minX, y: minY, width: contentWidth, height: contentHeight }, width, height)
+  if (!view) return
+  scale.value = view.scale
+  panX.value = view.x
+  panY.value = view.y
 }
 function resetView() {
-  const element = viewport.value
-  if (!element) return
-  const width = element.clientWidth
-  const height = element.clientHeight
-  if (!width || !height) return
-  scale.value = width >= 900 ? 1 : 0.8
-  panX.value = 12
-  panY.value = 12
+  fit()
 }
 function scheduleFit() {
-  void nextTick(() => requestAnimationFrame(() => fit()))
-}
-function scheduleInitial() {
-  void nextTick(() => requestAnimationFrame(() => resetView()))
+  void nextTick(() => {
+    cancelAnimationFrame(fitFrame)
+    fitFrame = requestAnimationFrame(() => { if (!userAdjusted) fit() })
+  })
 }
 function onWheel(event: WheelEvent) {
+  userAdjusted = true
   const element = viewport.value
   if (!element) return
   const rect = element.getBoundingClientRect()
@@ -365,6 +368,8 @@ function onPointerDown(event: PointerEvent) {
 }
 function onPointerMove(event: PointerEvent) {
   if (!drag || drag.pointerId !== event.pointerId) return
+  if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 3) return
+  userAdjusted = true
   panX.value = drag.panX + (event.clientX - drag.startX)
   panY.value = drag.panY + (event.clientY - drag.startY)
 }
@@ -400,26 +405,41 @@ function onKeydown(event: KeyboardEvent) {
 }
 function onViewportResize() {
   viewportWidth.value = window.innerWidth
-  scheduleInitial()
+  scheduleFit()
 }
 
 onMounted(() => {
-  scheduleInitial()
+  resizeObserver = new ResizeObserver(entries => {
+    const rect = entries[0]?.contentRect
+    if (!rect || !rect.width || !rect.height) return
+    if (userAdjusted && lastWidth && lastHeight) {
+      panX.value += (rect.width - lastWidth) / 2
+      panY.value += (rect.height - lastHeight) / 2
+    } else scheduleFit()
+    lastWidth = rect.width
+    lastHeight = rect.height
+  })
+  if (viewport.value) resizeObserver.observe(viewport.value)
+  scheduleFit()
   window.addEventListener('keydown', onKeydown)
   window.addEventListener('resize', onViewportResize)
 })
 onUnmounted(() => {
+  resizeObserver?.disconnect()
+  cancelAnimationFrame(fitFrame)
   window.removeEventListener('keydown', onKeydown)
   window.removeEventListener('resize', onViewportResize)
 })
 watch(() => props.chain, () => {
   collapsed.value = new Set()
   selected.value = null
-  scheduleInitial()
+  userAdjusted = false
+  scheduleFit()
 })
-watch(maximized, value => {
-  if (value) scheduleFit()
-  else scheduleInitial()
+watch(layout, () => { if (!userAdjusted) scheduleFit() })
+watch(maximized, () => {
+  userAdjusted = false
+  scheduleFit()
 })
 
 defineExpose({ fit, resetView, expandAll, collapseAll, zoomIn, zoomOut })
@@ -434,7 +454,7 @@ defineExpose({ fit, resetView, expandAll, collapseAll, zoomIn, zoomOut })
         <button type="button" aria-label="缩小图谱" title="缩小" @click="zoomOut">−</button>
         <span class="recall-scale">{{ Math.round(scale * 100) }}%</span>
         <button type="button" aria-label="放大图谱" title="放大" @click="zoomIn">＋</button>
-        <button v-if="props.fill || maximized" type="button" title="适应画布" @click="fit">适应</button>
+        <button type="button" title="适应画布" @click="fit">适应</button>
         <button type="button" :title="maximized ? '退出全屏' : '全屏查看知识图谱'" @click="toggleMaximize">
           {{ maximized ? '退出全屏' : '全屏' }}
         </button>
@@ -498,9 +518,10 @@ defineExpose({ fit, resetView, expandAll, collapseAll, zoomIn, zoomOut })
 </template>
 
 <style scoped>
-.recall-chain { display: flex; flex-direction: column; gap: 8px; }
+.recall-chain { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .recall-chain.fill { flex: 1; min-height: 0; }
-.recall-chain.fill .recall-viewport { flex: 1; height: auto; min-height: 0; }
+.recall-chain.fill .recall-viewport { flex: 1; height: auto; min-height: 180px; }
+.recall-chain.fill > :not(.recall-viewport) { flex-shrink: 0; }
 .recall-summary { margin: 0; color: #4b5563; font-size: var(--recall-ui-size, 12px); line-height: 1.6; }
 .recall-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .recall-hint { font-size: var(--recall-ui-size, 11px); color: #8792a4; }
@@ -512,7 +533,7 @@ defineExpose({ fit, resetView, expandAll, collapseAll, zoomIn, zoomOut })
 .recall-controls button:hover { color: var(--blue); border-color: #b9caff; background: #f5f8ff; }
 .recall-scale { min-width: 38px; text-align: center; font-size: var(--recall-ui-size, 11px); color: #6b7480; }
 .recall-viewport {
-  position: relative; height: 470px; overflow: hidden; border: 1px solid #e3e7ed; border-radius: 10px;
+  position: relative; height: 520px; overflow: hidden; border: 1px solid #e3e7ed; border-radius: 10px;
   background:
     linear-gradient(#f3f6fb 1px, transparent 1px),
     linear-gradient(90deg, #f3f6fb 1px, transparent 1px),
@@ -522,7 +543,8 @@ defineExpose({ fit, resetView, expandAll, collapseAll, zoomIn, zoomOut })
 }
 .recall-viewport.dragging { cursor: grabbing; }
 .recall-stage { position: absolute; top: 0; left: 0; transform-origin: 0 0; will-change: transform; }
-.recall-stage svg { display: block; overflow: visible; }
+/* The application's icon defaults set every SVG to 20px. This SVG owns a full stage. */
+.recall-stage svg { display: block; width: 100%; height: 100%; stroke: none; overflow: visible; max-width: none; max-height: none; }
 .recall-edge { fill: none; stroke: #b6c0cc; stroke-width: 1.4; opacity: .9; }
 .recall-edge.cross { stroke: #c7a96b; stroke-dasharray: 4 3; opacity: .85; }
 .recall-edge-label {

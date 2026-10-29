@@ -50,6 +50,8 @@ Set-Location ..
 
 重启使用 `./scripts/start-dev.ps1 -Restart`，停止使用 `./scripts/stop-dev.ps1 -Recover`。运行日志和开发数据位于被 Git 忽略的 `work/`。
 
+更新代码后如有新增依赖，使用 `./scripts/start-dev.ps1 -InstallDependencies -Restart` 同步环境。普通启动会在准备检索和重启服务前检查 API 和 Worker 的导入依赖，安装模式则在更新依赖后检查；缺少依赖时直接显示导入错误。等待就绪期间若进程退出，会立即报告对应服务及日志；进程仍在运行但探测超时，则保留最后一次探测错误。
+
 Windows 本地启动同时启用指南检索服务（8077），并将 `backend/.env` 的 `PDF_RETRIEVAL_URL` 同步到本地地址。首次使用 `-InstallDependencies` 会在 `work/rag-venv/` 安装独立检索依赖；也可设置 `RAG_PYTHON` 使用已安装依赖的解释器。缺少索引时自动从现有知识分块构建，首次可能下载 bge-m3 模型到 `work/huggingface/`（可用 `HF_HOME` 指定其他缓存），耗时较长。后续启动复用环境和索引。依赖缺失、索引构建失败或实际搜索失败会明确报错；启动成功前会执行一次检索验证。检索日志位于 `work/rag.stdout.log` 和 `work/rag.stderr.log`。
 
 本地启动默认 `RAG_EMBEDDING_PROVIDER=local`，安装 `requirements-local.txt` 的本地模型依赖；如需使用远程嵌入，在启动终端设置 `$env:RAG_EMBEDDING_PROVIDER='siliconflow'` 并配置 `SILICONFLOW_API_KEY`。两种编码方式的向量缓存独立；切换编码方式后需重建索引。
