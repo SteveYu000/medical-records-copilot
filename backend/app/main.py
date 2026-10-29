@@ -18,6 +18,7 @@ from app.modules.completion.router import router as completion
 from app.modules.documents.router import router as documents
 from app.modules.history.router import router as history
 from app.modules.identity.router import router as identity
+from app.modules.imaging import client as imaging_client
 from app.modules.imaging.router import router as imaging
 from app.modules.knowledge.router import router as knowledge
 from app.modules.patients.router import router as patients
@@ -89,5 +90,6 @@ def config():
             "completion_local_enabled": settings.completion_local_enabled,
             "completion_stream_enabled": settings.completion_stream_enabled,
             "completion_corpus_enabled": settings.completion_corpus_enabled,
+            "imaging": imaging_client.available(),
             "max_recording_seconds": settings.max_recording_seconds,
             "max_chunk_bytes": settings.max_chunk_bytes, "max_pending_bytes": 2 * 1024 * 1024}

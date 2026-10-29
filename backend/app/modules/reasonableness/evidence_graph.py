@@ -18,8 +18,9 @@ from app.modules.text_model import structured as text_ai
 
 log = logging.getLogger(__name__)
 
-NODE_TYPES = {"conclusion", "finding", "rule", "evidence", "guideline", "term", "history", "query"}
-SOURCES = {"hardcoded_rule", "clinical_text", "knowledge_base", "web_search", "history", "text_model"}
+NODE_TYPES = {"conclusion", "finding", "rule", "evidence", "guideline", "term", "history", "imaging", "query"}
+SOURCES = {"hardcoded_rule", "clinical_text", "knowledge_base", "web_search", "history", "imaging",
+           "text_model"}
 SEVERITIES = {"red", "yellow", "green", "info"}
 RELATIONS = {"derived_from", "supported_by", "retrieved_from", "references", "contradicts",
              "applies_to", "contains"}
@@ -77,7 +78,8 @@ GRAPH_PROMPT = """你是病历审查证据链可视化助手。根据输入中�
 3. 指南节点必须原样使用输入中的 source、relevance、similarity_label；不得修改相似度。
 4. 必须有一个 conclusion 根节点，通过 contains 边连接审查发现、指南依据、检索词；有既往病历时增加 history 节点。
 5. 节点 id 唯一；所有边的 from/to 必须引用已有节点；最多 80 个节点、120 条边。
-6. 只输出符合 JSON schema 的结构，不要输出解释性文字。"""
+6. imaging 输入中的每条已确认影像生成一个 imaging 节点，source 固定为 imaging，不得改写所见/印象。
+7. 只输出符合 JSON schema 的结构，不要输出解释性文字。"""
 
 
 def _truncate(value, limit: int) -> str:
@@ -105,7 +107,8 @@ def _guideline_source(item: dict) -> str:
 
 
 def rule_graph(*, findings: list[dict], terms: list[dict], guidelines: list[dict],
-               history_available: bool, score: int, grade: str) -> dict:
+               history_available: bool, score: int, grade: str,
+               imaging: list[dict] | None = None) -> dict:
     """Deterministic fallback used when the text model is unavailable or invalid."""
     nodes: list[dict] = []
     edges: list[dict] = []
@@ -156,6 +159,25 @@ def rule_graph(*, findings: list[dict], terms: list[dict], guidelines: list[dict
             if str(finding.get("code", "")).startswith("history_"):
                 edge("history", f"finding-{index}", "contradicts")
 
+    if imaging:
+        node("imaging", "query", f"已确认影像证据（{len(imaging)}）", "imaging",
+             detail="医生确认后的影像所见/印象，来自影像输入模块")
+        edge("run", "imaging", "contains", "影像")
+        for index, study in enumerate(imaging):
+            study_id = f"imaging-{index}"
+            label = f"{str(study.get('kind') or '影像').upper()} · {study.get('model_id') or '模型未记录'}"
+            detail = "\n".join(part for part in (study.get("findings"), study.get("impression")) if part)
+            node(study_id, "imaging", label, "imaging", detail=_truncate(detail, 500),
+                 severity="info", ref=str(study.get("id") or ""))
+            edge("imaging", study_id, "contains", "影像")
+            for finding_index, finding in enumerate(findings):
+                code = str(finding.get("code") or "")
+                if not code.startswith(("triad_imaging", "imaging_")):
+                    continue
+                relation = "contradicts" if code == "triad_imaging_conflict" else "supported_by"
+                edge(study_id, f"finding-{finding_index}", relation,
+                     "影像矛盾" if relation == "contradicts" else "影像支持")
+
     local = [item for item in guidelines if not _is_web(item)]
     web = [item for item in guidelines if _is_web(item)]
     if guidelines:
@@ -191,6 +213,8 @@ def rule_graph(*, findings: list[dict], terms: list[dict], guidelines: list[dict
         summary_bits.append(f"{len(guidelines)} 条指南依据（本地 {len(local)} / 网络 {len(web)}）")
     if history_available:
         summary_bits.append("已加载既往病历")
+    if imaging:
+        summary_bits.append(f"{len(imaging)} 条已确认影像证据")
     return {"mode": "rule", "summary": "；".join(summary_bits) + "。",
             "nodes": nodes, "edges": edges}
 
@@ -242,9 +266,11 @@ def _sanitize(data: dict, *, mode: str) -> dict | None:
 
 
 def generate(*, current_text: str, history_text: str, findings: list[dict], terms: list[dict],
-             guidelines: list[dict], history_available: bool, score: int, grade: str) -> dict:
+             guidelines: list[dict], history_available: bool, score: int, grade: str,
+             imaging: list[dict] | None = None) -> dict:
     fallback = rule_graph(findings=findings, terms=terms, guidelines=guidelines,
-                          history_available=history_available, score=score, grade=grade)
+                          history_available=history_available, score=score, grade=grade,
+                          imaging=imaging)
     if not text_ai.available():
         return fallback
     payload = {
@@ -253,6 +279,11 @@ def generate(*, current_text: str, history_text: str, findings: list[dict], term
         "history": history_text[:3000],
         "terms": [{"std_term": item.get("std_term"), "category": item.get("category"),
                    "negated": bool(item.get("negated")), "kind": item.get("kind")} for item in terms],
+        "imaging": [{"id": item.get("id"), "kind": item.get("kind"), "model_id": item.get("model_id"),
+                     "findings": _truncate(item.get("findings"), 800),
+                     "impression": _truncate(item.get("impression"), 800),
+                     "quality": item.get("quality"), "degraded": bool(item.get("degraded"))}
+                    for item in (imaging or [])],
         "findings": [{"code": item.get("code"), "severity": item.get("severity"),
                       "factor": item.get("factor"), "message": item.get("message"),
                       "suggestion": item.get("suggestion"), "evidence": item.get("evidence") or []}
