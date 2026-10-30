@@ -41,6 +41,7 @@ $lock=$null
 $maintenance=$false
 $migration=$false
 $legacyEnabled=$false
+$previouslyRunning=@()
 $roles=@('Rag','Api','Worker','Web')
 foreach($role in $roles) {
  $id=$config.ServicePrefix+$role
@@ -69,7 +70,7 @@ function New-CloudService([string]$Role,[string]$Executable,[string]$Arguments,[
  if(-not (Test-Path -LiteralPath $exe)) { Copy-Item -LiteralPath (Join-Path $incoming 'WinSW-x64.exe') -Destination $exe }
  $doc=New-Object Xml.XmlDocument
  $service=$doc.CreateElement('service');$null=$doc.AppendChild($service)
- $values=[ordered]@{id=$id;name=('Medical Records Cloud Test '+$Role);executable=$Executable;arguments=$Arguments;workingdirectory=$Directory;startmode='Automatic';delayedAutoStart='true';hidewindow='true';stoptimeout='60 sec';logpath=(Join-Path $logs $Role)}
+ $values=[ordered]@{id=$id;name=('Medical Records Cloud Test '+$Role);description=('Medical Records Copilot cloud test '+$Role+' managed by publish-test.ps1.');executable=$Executable;arguments=$Arguments;workingdirectory=$Directory;startmode='Automatic';delayedAutoStart='true';hidewindow='true';stoptimeout='60 sec';logpath=(Join-Path $logs $Role)}
  foreach($key in $values.Keys) { $node=$doc.CreateElement($key);$node.InnerText=[string]$values[$key];$null=$service.AppendChild($node) }
  foreach($key in @('PYTHONUTF8','PYTHONUNBUFFERED')) { $node=$doc.CreateElement('env');$node.SetAttribute('name',$key);$node.SetAttribute('value','1');$null=$service.AppendChild($node) }
  $failure=$doc.CreateElement('onfailure');$failure.SetAttribute('action','restart');$failure.SetAttribute('delay','10 sec');$null=$service.AppendChild($failure)
@@ -81,6 +82,11 @@ function New-CloudService([string]$Role,[string]$Executable,[string]$Arguments,[
  }
  $doc.Save($xmlPath)
  if(-not $existing) { Invoke-CheckedCommand $exe @('install') }
+ # Also finalize SCM properties if an earlier installation stopped part way through.
+ Invoke-CheckedCommand 'sc.exe' @('description',$id,[string]$values.description)
+ Invoke-CheckedCommand 'sc.exe' @('config',$id,'start=','delayed-auto')
+ Invoke-CheckedCommand 'sc.exe' @('failure',$id,'reset=','86400','actions=','restart/10000/restart/10000/restart/10000')
+ Invoke-CheckedCommand 'sc.exe' @('failureflag',$id,'1')
 }
 
 try {
@@ -200,7 +206,7 @@ http {
   Disable-ScheduledTask -TaskName $config.LegacyTask | Out-Null
  }
  $maintenance=$true
- foreach($role in @('Web','Worker','Api','Rag')) { $svc=Get-Service -Name ($config.ServicePrefix+$role) -ErrorAction SilentlyContinue; if($svc) { Stop-Service -InputObject $svc; $svc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(90)) } }
+ foreach($role in @('Web','Worker','Api','Rag')) { $svc=Get-Service -Name ($config.ServicePrefix+$role) -ErrorAction SilentlyContinue; if($svc) { if($svc.Status -eq 'Running') { $previouslyRunning+=$role }; Stop-Service -InputObject $svc; $svc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(90)) } }
  $processes=@(Get-CimInstance Win32_Process)
  $owned=@(Find-ProjectDevProcesses -ProjectRoot $source -Processes $processes)
  $nginxProcesses=@($processes | Where-Object {$_.ExecutablePath -eq $nginx})
@@ -232,7 +238,10 @@ http {
  Write-Output "Published $($manifest.commit) at $($config.TestUrl); existing database retained."
 } catch {
  if($migration) { foreach($role in @('Web','Worker','Api','Rag')) { Stop-Service -Name ($config.ServicePrefix+$role) -ErrorAction SilentlyContinue }; Write-Warning "Migration began; automatic rollback is disabled. Database backup: $backups" }
- elseif($maintenance -and $legacyEnabled) { Enable-ScheduledTask -TaskName $config.LegacyTask | Out-Null; Start-ScheduledTask -TaskName $config.LegacyTask }
+ elseif($maintenance) {
+  foreach($role in @('Rag','Api','Worker','Web')) { if($role -in $previouslyRunning) { Start-Service -Name ($config.ServicePrefix+$role) -ErrorAction Continue } }
+  if($legacyEnabled) { Enable-ScheduledTask -TaskName $config.LegacyTask | Out-Null; Start-ScheduledTask -TaskName $config.LegacyTask }
+ }
  throw
 } finally {
  if($lock) { Stop-Transcript -ErrorAction SilentlyContinue | Out-Null; $lock.Dispose() }

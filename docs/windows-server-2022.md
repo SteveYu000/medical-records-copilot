@@ -129,6 +129,7 @@ try {
 <service>
   <id>MedicalRecordsApi</id>
   <name>Medical Records API</name>
+  <description>Medical Records Copilot API service.</description>
   <executable>C:\Apps\MedicalRecordsCopilot\.venv\Scripts\python.exe</executable>
   <arguments>-m uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips=127.0.0.1</arguments>
   <workingdirectory>C:\Apps\MedicalRecordsCopilot\backend</workingdirectory>
