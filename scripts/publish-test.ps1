@@ -90,6 +90,14 @@ try {
     $files = @($archive, (Join-Path $repositoryRoot 'deploy\update-cloud-test.ps1'),
         (Join-Path $repositoryRoot 'deploy\cloud-test-common.ps1'), (Join-Path $repositoryRoot 'deploy\cloud_test_release.py'))
     if ($native) { $files += @($frontend,$wrapper,(Join-Path $repositoryRoot 'deploy/update-cloud-test-native.ps1'),(Join-Path $repositoryRoot 'scripts/dev-processes.ps1')) }
+    # Windows PowerShell 5.1 treats UTF-8 without a BOM as the server ANSI code page.
+    $files = @($files | ForEach-Object {
+        if ([IO.Path]::GetExtension($_) -ieq '.ps1') {
+            $uploadScript = Join-Path $localDirectory ([IO.Path]::GetFileName($_))
+            [IO.File]::WriteAllText($uploadScript, [IO.File]::ReadAllText($_), (New-Object Text.UTF8Encoding($true)))
+            $uploadScript
+        } else { $_ }
+    })
     $remoteSftpDirectory = $remoteIncoming.Replace('\', '/') + '/'
     Invoke-CheckedCommand 'scp.exe' ($scpArguments + $files + @("${destination}:$remoteSftpDirectory"))
     $updateName = 'update-cloud-test.ps1'
