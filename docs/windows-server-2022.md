@@ -265,7 +265,7 @@ API 就绪应返回 `ok=true`，检索应返回有效命中。随后从客户端
 
 也支持现有 Windows Nginx 测试服务器：在本地 `cloud-test.local.json` 设置 `"Runtime": "native"`，服务器 `.deploy/config.json` 使用 `deploy/cloud-test-native.example.json` 的结构。此模式在开发机构建前端并上传成品，因此服务器无需 Node.js 或 IIS；API、Worker、RAG 和 Nginx 由四个 WinSW 服务托管，默认前缀为 `MRCCloud`。WinSW 2.12.0 从官方发行版下载并校验固定 SHA-256。`SourceRoot` 指向旧应用目录，保留其中实际数据库、录音、模型配置和知识索引；首次切换会停用对应旧计划任务，并按可执行路径和启动时间识别、停止本项目旧进程。
 
-原生模式的候选版本使用独立 Python 环境。RAG 依赖沿用服务器既有版本约束，保持 Chroma/Kùzu 索引格式兼容；发布前后核对用户、患者、就诊及病历记录数。运行账号为 LocalService，只为必要的数据、索引和日志目录授予修改权限。服务在退出 SSH/RDP 后继续运行，并设置为随系统自动启动。HTTP/HTTPS 入口按 `TestUrl` 记录；原生模式当前生成 HTTP 的 Nginx 入口，手机录音等需要安全上下文的功能应另行配置可信 HTTPS。
+原生模式的候选版本使用独立 Python 环境。RAG 依赖沿用服务器既有版本约束，保持 Chroma/Kùzu 索引格式兼容；发布前后核对用户、患者、就诊及病历记录数。运行账号为 LocalService，只为必要的数据、索引和日志目录授予修改权限。服务在退出 SSH/RDP 后继续运行，并设置为随系统自动启动。HTTP/HTTPS 入口按 `TestUrl` 记录；配置下述 `Tls` 后，一键发布会继续保留 HTTPS、证书验证路径和流式代理。
 
 服务器下载 Python 包较慢时，可把匹配 Windows/Python 版本的依赖 wheel 包放在服务器 `.deploy/wheels`。发布器会先验证该缓存是否完整；完整时离线安装，否则自动使用在线来源补齐。缓存应包含后端锁定依赖、按照服务器已有版本约束准备的 RAG 依赖，以及 `setuptools`、`wheel` 构建工具。
 
@@ -381,6 +381,42 @@ Copy-Item deploy/cloud-test.example.json deploy/cloud-test.local.json
 日志位于 `.deploy/logs`，数据库备份和旧 XML/IIS 路径位于 `.deploy/backups/<版本>`，代码和独立依赖环境位于 `.deploy/releases/<版本>`。确认数据库迁移兼容性后，可按照备份中的 `previous.json` 恢复旧 XML 与 IIS 物理路径；数据库恢复应单独处理，先保留失败现场。原项目根目录及其中数据路径仍是持久数据来源，应继续保留。
 
 脚本不自动删除旧版本或备份；每个版本保留独立依赖，需定期根据磁盘容量和回退需要人工清理未使用的版本。知识资料或编码模型变化时再单独重建索引，不在普通代码发布时重建。该流程运行稳定后可再接 CI 或 Git 推送事件。
+
+## 原生 Nginx 的 Let’s Encrypt HTTPS
+
+Let’s Encrypt 已支持公网 IPv4/IPv6 证书，无域名时可以直接使用服务器的公网 IP。IP 证书使用 `shortlived` 配置，有效期为 160 小时，必须保持自动续期。官方说明：[IP 与短期证书](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability/)、[证书配置](https://letsencrypt.org/ca/docs/profiles/)。
+
+已配置服务器采用经过官方 SHA-256 校验的 Lego 4.31.0 Windows 客户端，通过 HTTP-01 验证签发。正式证书位于 `.deploy/tls/production/certificates`，账户密钥和证书私钥保留在服务器。账户目录仅允许管理员和 SYSTEM 访问；LocalService 仅有读取证书目录的权限。客户端可无邮箱注册 ACME 账户。
+
+服务器 `.deploy/config.json` 中将 `TestUrl` 改为实际 HTTPS 地址，并加入：
+
+```json
+"Tls": {
+  "Enabled": true,
+  "RedirectHttp": true,
+  "ServerName": "YOUR_PUBLIC_IP_OR_DOMAIN",
+  "Port": 443,
+  "Certificate": "C:\\apps\\medical-records-copilot\\.deploy\\tls\\production\\certificates\\YOUR_PUBLIC_IP_OR_DOMAIN.crt",
+  "Key": "C:\\apps\\medical-records-copilot\\.deploy\\tls\\production\\certificates\\YOUR_PUBLIC_IP_OR_DOMAIN.key"
+}
+```
+
+80 端口保留 `/.well-known/acme-challenge/`，该路径从稳定的 `.deploy/acme-webroot` 提供文件并对不存在的令牌返回 404；其他 HTTP 请求以 308 跳转到 HTTPS。443 使用正式证书、TLS 1.2/1.3。云安全组与 Windows 防火墙须允许 80/443 入站。首次启用时可临时设置 `RedirectHttp=false`，在验证公网 HTTPS 成功后再开启跳转。
+
+源应用和当前版本的 `backend/.env` 设置 `COOKIE_SECURE=true`、`TRUSTED_ORIGINS=https://实际IP或域名`，然后重启 API。发布流程从源应用读取这些设置，后续更新不会覆盖它们。
+
+`MRCCloudCertificateRenewal` 计划任务以 SYSTEM 每六小时检查续期，调度器附加最多十五分钟随机延迟，失败后五分钟重试，最多三次。续期脚本使用 ACME ARI 与动态续期时间；证书更新后先检查 Nginx，再重新加载证书。计划任务和发布脚本共用发布锁，避免续期与版本切换同时修改运行配置。
+
+服务器管理员 PowerShell 可检查状态或手动执行：
+
+```powershell
+Get-ScheduledTaskInfo -TaskName MRCCloudCertificateRenewal
+Get-Content C:\apps\medical-records-copilot\.deploy\tls\renew-production-status.json
+& C:\apps\medical-records-copilot\.deploy\tls\tools\renew-cloud-test-cert.ps1 `
+  -ProjectRoot C:\apps\medical-records-copilot
+```
+
+续期日志位于 `.deploy/tls/logs`，状态文件记录是否成功、是否换证及到期时间。签发前已通过 Let’s Encrypt 测试环境验证；测试环境可通过脚本的 `-Staging -Force` 验证续签，避免消耗正式证书签发额度。该选项使用独立账户和证书目录，不替换正式证书。
 
 ## 参考
 

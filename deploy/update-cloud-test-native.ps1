@@ -15,6 +15,7 @@ $env:PYTHONUNBUFFERED='1'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'cloud-test-common.ps1')
 . (Join-Path $PSScriptRoot 'dev-processes.ps1')
+. (Join-Path $PSScriptRoot 'cloud-test-nginx.ps1')
 $ProjectRoot=[IO.Path]::GetFullPath($ProjectRoot).TrimEnd('\')
 $control=Get-CloudChildPath $ProjectRoot '.deploy'
 $config=Get-Content -LiteralPath (Join-Path $control 'config.json') -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -97,6 +98,11 @@ function New-CloudService([string]$Role,[string]$Executable,[string]$Arguments,[
 try {
  $lock=[IO.File]::Open((Join-Path $control 'deploy.lock'),'OpenOrCreate','ReadWrite','None')
  Start-Transcript -Path (Join-Path $logs ($ReleaseId+'.log')) | Out-Null
+ if($config.PSObject.Properties.Name -contains 'Tls' -and $config.Tls.Enabled){
+  foreach($tool in @('cloud-test-nginx.ps1','renew-cloud-test-cert.ps1')){
+   Copy-Item -LiteralPath (Join-Path $PSScriptRoot $tool) -Destination (Join-Path $control ('tls/tools/'+$tool)) -Force
+  }
+ }
  Write-Output "Preparing native release $ReleaseId"
  Invoke-CheckedCommand $sourcePython @('-X','utf8',$helper,'extract',(Join-Path $incoming 'source.zip'),$release)
  $manifest=Get-Content -LiteralPath (Join-Path $release 'release-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -155,51 +161,7 @@ try {
  Push-Location (Join-Path $release 'backend/app/modules/pdf检索')
  try { Invoke-CheckedCommand $ragPython @('-X','utf8','-c','import api') } finally { Pop-Location }
  $nginx=Join-Path $config.NginxRoot 'nginx.exe'
- $mime=(Join-Path $config.NginxRoot 'conf/mime.types').Replace('\','/')
- $webRoot=(Join-Path $release 'frontend/dist').Replace('\','/')
- $nginxPid=(Join-Path $run 'nginx.pid').Replace('\','/')
- $nginxLog=(Join-Path $logs 'nginx-error.log').Replace('\','/')
- $accessLog=(Join-Path $logs 'nginx-access.log').Replace('\','/')
- $nginxConfig=@'
-worker_processes 1;
-pid "__PID__";
-error_log "__ERROR__";
-events { worker_connections 1024; }
-http {
- include "__MIME__";
- default_type application/octet-stream;
- access_log "__ACCESS__";
- sendfile on;
- client_max_body_size 40m;
- client_body_temp_path "__RUN__/client";
- proxy_temp_path "__RUN__/proxy";
- fastcgi_temp_path "__RUN__/fastcgi";
- uwsgi_temp_path "__RUN__/uwsgi";
- scgi_temp_path "__RUN__/scgi";
- server {
-  listen __PORT__;
-  server_name _;
-  root "__ROOT__";
-  index index.html;
-  location /api/ {
-   proxy_pass http://127.0.0.1:__API__;
-   proxy_http_version 1.1;
-   proxy_set_header Host $host;
-   proxy_set_header X-Real-IP $remote_addr;
-   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-   proxy_set_header X-Forwarded-Proto $scheme;
-   proxy_read_timeout 300s;
-   proxy_buffering off;
-  }
-  location / {
-   try_files $uri $uri/ /index.html;
-   add_header X-Content-Type-Options nosniff always;
-   add_header Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; connect-src 'self'; media-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'" always;
-  }
- }
-}
-'@
- foreach($pair in @(@('__PID__',$nginxPid),@('__ERROR__',$nginxLog),@('__MIME__',$mime),@('__ACCESS__',$accessLog),@('__PORT__',[string]$config.PublicPort),@('__ROOT__',$webRoot),@('__API__',[string]$config.ApiPort),@('__RUN__',$run.Replace('\','/')))) { $nginxConfig=$nginxConfig.Replace($pair[0],$pair[1]) }
+ $nginxConfig=Get-CloudNginxConfiguration $config $release $run $logs
  $nginxConfPath=Join-Path $release 'nginx-cloud-test.conf'
  [IO.File]::WriteAllText($nginxConfPath,$nginxConfig,(New-Object Text.UTF8Encoding($false)))
  Invoke-CheckedCommand $nginx @('-p',($config.NginxRoot.Replace('\','/')+'/'),'-c',$nginxConfPath,'-t')
@@ -216,7 +178,9 @@ http {
  $owned=@(Get-NativeLegacyProcesses -SourceRoot $source -NginxExecutable $nginx -Processes $processes)
  Stop-DevProcessRecords -Records @(ConvertTo-DevProcessRecords $owned)
  # Refuse to take ports owned by any unrecognized application.
- $occupied=@(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object {$_.LocalPort -in @($config.PublicPort,$config.ApiPort,$config.RagPort)})
+ $configuredPorts=@($config.PublicPort,$config.ApiPort,$config.RagPort)
+ if($config.PSObject.Properties.Name -contains 'Tls' -and $config.Tls.Enabled){$configuredPorts+=$config.Tls.Port}
+ $occupied=@(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object {$_.LocalPort -in $configuredPorts})
  if($occupied.Count) { throw 'A configured port remains occupied by an unrelated process.' }
  Invoke-CheckedCommand $python @('-X','utf8',$helper,'counts',(Join-Path $release 'backend'),(Join-Path $backups 'record-counts.json'))
  Invoke-CheckedCommand $python @('-X','utf8',$helper,'backup',(Join-Path $release 'backend'),$backups,'--pg-dump',[string]$config.PgDump)
@@ -233,9 +197,20 @@ http {
  Wait-NativeReady 'RAG' "http://127.0.0.1:$($config.RagPort)/health"
  $search=Invoke-RestMethod -Uri "http://127.0.0.1:$($config.RagPort)/search" -Method Post -ContentType 'application/json' -Body ([Text.Encoding]::UTF8.GetBytes('{"query":"病历书写","topk":1}')) -TimeoutSec 180
  if($search.count -lt 1) { throw 'Knowledge retrieval smoke test returned no matches.' }
- Wait-NativeReady 'Web proxy' "http://127.0.0.1:$($config.PublicPort)/api/health/ready"
- $page=Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$($config.PublicPort)/" -TimeoutSec 20
- if($page.StatusCode -ne 200 -or $page.Content -notmatch '<html') { throw 'Frontend smoke test failed.' }
+ if($config.PSObject.Properties.Name -contains 'Tls' -and $config.Tls.Enabled){
+  # Connect locally while validating the certificate against its real public address.
+  $origin=[uri]$config.TestUrl
+  $connectTo=$origin.Host+':'+$origin.Port+':127.0.0.1:'+$config.Tls.Port
+  $apiJson=& curl.exe --fail --silent --show-error --connect-timeout 10 --max-time 30 --connect-to $connectTo ($config.TestUrl.TrimEnd('/')+'/api/health/ready')
+  if($LASTEXITCODE -ne 0 -or -not ($apiJson|ConvertFrom-Json).ok){throw 'HTTPS API smoke test failed.'}
+  $page=& curl.exe --fail --silent --show-error --connect-timeout 10 --max-time 30 --connect-to $connectTo ($config.TestUrl.TrimEnd('/')+'/')
+  if($LASTEXITCODE -ne 0 -or ($page -join "`n") -notmatch '<html'){throw 'HTTPS frontend smoke test failed.'}
+  Write-Output 'HTTPS certificate, API proxy and frontend verified.'
+ }else{
+  Wait-NativeReady 'Web proxy' "http://127.0.0.1:$($config.PublicPort)/api/health/ready"
+  $page=Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$($config.PublicPort)/" -TimeoutSec 20
+  if($page.StatusCode -ne 200 -or $page.Content -notmatch '<html') { throw 'Frontend smoke test failed.' }
+ }
  foreach($role in $roles) { if((Get-Service -Name ($config.ServicePrefix+$role)).Status -ne 'Running') { throw "$role service stopped during verification." } }
  @{Commit=$manifest.commit;Release=$release;Backup=$backups;TestUrl=$config.TestUrl;Runtime='native';PublishedAt=[DateTime]::UtcNow.ToString('o')} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $control 'current.json') -Encoding UTF8
  Write-Output "Published $($manifest.commit) at $($config.TestUrl); existing database retained."
