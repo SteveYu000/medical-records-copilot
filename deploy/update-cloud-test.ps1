@@ -9,6 +9,8 @@ param(
     [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{64}$')][string]$ArchiveHash
 )
 $ErrorActionPreference = 'Stop'
+$env:PYTHONUTF8 = '1'
+$env:PYTHONUNBUFFERED = '1'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'cloud-test-common.ps1')
 $ProjectRoot = [IO.Path]::GetFullPath($ProjectRoot).TrimEnd('\')

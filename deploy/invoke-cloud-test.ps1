@@ -10,7 +10,7 @@ $OutputEncoding = [Console]::OutputEncoding
 $config = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'cloud-test.local.json') -Raw -Encoding UTF8 | ConvertFrom-Json
 $sshArguments = @(Get-CloudSshArguments $config $repositoryRoot)
 $destination = "$($config.User)@$($config.Host)"
-$prefix = '$ErrorActionPreference="Stop"; $ProgressPreference="SilentlyContinue"; [Console]::OutputEncoding=New-Object Text.UTF8Encoding($false); '
+$prefix = '$ErrorActionPreference="Stop"; $ProgressPreference="SilentlyContinue"; $env:PYTHONUTF8="1"; [Console]::OutputEncoding=New-Object Text.UTF8Encoding($false); '
 function Invoke-RemoteCommand([string]$Command) {
     $encoded = ConvertTo-CloudEncodedCommand ($prefix + $Command)
     Invoke-CheckedCommand 'ssh.exe' ($sshArguments + @($destination, "powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand $encoded"))

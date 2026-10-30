@@ -25,3 +25,7 @@ foreach ($field in @('Host', 'User')) {
     if (-not $refused) { throw 'Invalid SSH destination accepted.' }
 }
 Write-Output 'Passed: deployment path boundaries, remote quoting, UTF-16 commands and SSH authentication options.'
+$fixtureDependencies='[{"name":"fastapi","version":"0.142.2"},{"name":"kuzu","version":"0.11.3"}]'
+$fixtureConstraints=@(foreach($package in ($fixtureDependencies | ConvertFrom-Json)) { $package.name+'=='+$package.version })
+if(($fixtureConstraints -join ',') -ne 'fastapi==0.142.2,kuzu==0.11.3') { throw 'Dependency JSON arrays must produce one constraint per package on PowerShell 5.1.' }
+Write-Output 'Passed: PowerShell 5.1 dependency array conversion.'

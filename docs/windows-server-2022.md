@@ -266,6 +266,8 @@ API 就绪应返回 `ok=true`，检索应返回有效命中。随后从客户端
 
 原生模式的候选版本使用独立 Python 环境。RAG 依赖沿用服务器既有版本约束，保持 Chroma/Kùzu 索引格式兼容；发布前后核对用户、患者、就诊及病历记录数。运行账号为 LocalService，只为必要的数据、索引和日志目录授予修改权限。服务在退出 SSH/RDP 后继续运行，并设置为随系统自动启动。HTTP/HTTPS 入口按 `TestUrl` 记录；原生模式当前生成 HTTP 的 Nginx 入口，手机录音等需要安全上下文的功能应另行配置可信 HTTPS。
 
+服务器下载 Python 包较慢时，可把匹配 Windows/Python 版本的依赖 wheel 包放在服务器 `.deploy/wheels`。发布器会先验证该缓存是否完整；完整时离线安装，否则自动使用在线来源补齐。缓存应包含后端锁定依赖、按照服务器已有版本约束准备的 RAG 依赖，以及 `setuptools`、`wheel` 构建工具。
+
 ### 首次通过 RDP 启用 SSH
 
 在 Windows Server 2022 的管理员 Windows PowerShell 中执行：

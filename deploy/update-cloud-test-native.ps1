@@ -9,6 +9,8 @@ param(
 )
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
+$env:PYTHONUTF8='1'
+$env:PYTHONUNBUFFERED='1'
 [Console]::OutputEncoding=New-Object Text.UTF8Encoding($false)
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'cloud-test-common.ps1')
@@ -93,14 +95,33 @@ try {
  $ragPython=Join-Path $release '.rag-venv\Scripts\python.exe'
  Invoke-CheckedCommand $config.BasePython @('-m','venv',(Join-Path $release '.venv'))
  Invoke-CheckedCommand $config.BasePython @('-m','venv',(Join-Path $release '.rag-venv'))
- Invoke-CheckedCommand $python @('-m','pip','install','--disable-pip-version-check','-r',(Join-Path $release 'backend/requirements.lock'))
- Invoke-CheckedCommand $python @('-m','pip','install','--disable-pip-version-check','-e',(Join-Path $release 'backend'),'--no-deps')
  # Keep the on-disk Chroma/Kuzu format compatible with the running knowledge store.
  $installedJson=& $sourcePython -m pip list --format=json --disable-pip-version-check
  if($LASTEXITCODE -ne 0) { throw 'Cannot inventory existing retrieval dependency versions.' }
  $constraints=Join-Path $release 'rag-constraints.txt'
- $versions=@($installedJson | ConvertFrom-Json | ForEach-Object { $_.name+'=='+$_.version })
+ $versions=@(foreach($package in ($installedJson | ConvertFrom-Json)) { $package.name+'=='+$package.version })
  [IO.File]::WriteAllLines($constraints,[string[]]$versions,(New-Object Text.UTF8Encoding($false)))
+ $wheelhouse=Join-Path $control 'wheels'
+ if(Test-Path -LiteralPath $wheelhouse) {
+  $env:PIP_FIND_LINKS=$wheelhouse
+  $offline=$true
+  foreach($probe in @(
+   @{Python=$python;Args=@('-r',(Join-Path $release 'backend/requirements.lock'))},
+   @{Python=$ragPython;Args=@('-r',(Join-Path $release ('backend/app/modules/pdf检索/'+$config.RagRequirements)),'-c',$constraints)},
+   @{Python=$python;Args=@('setuptools','wheel')}
+  )) {
+   $savedErrorPreference=$ErrorActionPreference
+   try {
+    $ErrorActionPreference='Continue'
+    $probeOutput=& $probe.Python -m pip install --disable-pip-version-check --dry-run --no-index --find-links $wheelhouse @($probe.Args) 2>&1
+    $probeExit=$LASTEXITCODE
+   } finally { $ErrorActionPreference=$savedErrorPreference }
+   if($probeExit -ne 0) { $offline=$false }
+  }
+  if($offline) { $env:PIP_NO_INDEX='1'; Write-Output 'Using verified-complete local dependency cache.' }
+ }
+ Invoke-CheckedCommand $python @('-m','pip','install','--disable-pip-version-check','-r',(Join-Path $release 'backend/requirements.lock'))
+ Invoke-CheckedCommand $python @('-m','pip','install','--disable-pip-version-check','-e',(Join-Path $release 'backend'),'--no-deps')
  Invoke-CheckedCommand $ragPython @('-m','pip','install','--disable-pip-version-check','-c',$constraints,'-r',(Join-Path $release ('backend/app/modules/pdf检索/'+$config.RagRequirements)))
  # Prepare confidential files with restrictive permissions before copying any secrets.
  foreach($relative in @('backend/.env','.env','backend/app/modules/pdf检索/.env')) {
