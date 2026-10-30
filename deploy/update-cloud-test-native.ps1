@@ -52,6 +52,11 @@ foreach($role in $roles) {
 function Grant-CloudAccess([string]$Path,[string]$Rights) {
  Invoke-CheckedCommand 'icacls.exe' @($Path,'/grant',('*S-1-5-19:'+$Rights))
 }
+function Get-NativeLegacyProcesses([string]$SourceRoot,[string]$NginxExecutable,[object[]]$Processes) {
+ $owned=@(Find-ProjectDevProcesses -ProjectRoot $SourceRoot -Processes $Processes)
+ $nginxRootIds=@($Processes | Where-Object {$_.ExecutablePath -eq $NginxExecutable} | ForEach-Object {[int]$_.ProcessId})
+ return @($owned + @(Select-DevProcessTree -Processes $Processes -RootIds $nginxRootIds))
+}
 function Wait-NativeReady([string]$Name,[string]$Url,[int]$Seconds=150) {
  $timer=[Diagnostics.Stopwatch]::StartNew()
  do {
@@ -208,9 +213,7 @@ http {
  $maintenance=$true
  foreach($role in @('Web','Worker','Api','Rag')) { $svc=Get-Service -Name ($config.ServicePrefix+$role) -ErrorAction SilentlyContinue; if($svc) { if($svc.Status -eq 'Running') { $previouslyRunning+=$role }; Stop-Service -InputObject $svc; $svc.WaitForStatus('Stopped',[TimeSpan]::FromSeconds(90)) } }
  $processes=@(Get-CimInstance Win32_Process)
- $owned=@(Find-ProjectDevProcesses -ProjectRoot $source -Processes $processes)
- $nginxProcesses=@($processes | Where-Object {$_.ExecutablePath -eq $nginx})
- $owned+=@(Select-DevProcessTree -Processes $processes -RootIds @($nginxProcesses.ProcessId))
+ $owned=@(Get-NativeLegacyProcesses -SourceRoot $source -NginxExecutable $nginx -Processes $processes)
  Stop-DevProcessRecords -Records @(ConvertTo-DevProcessRecords $owned)
  # Refuse to take ports owned by any unrecognized application.
  $occupied=@(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object {$_.LocalPort -in @($config.PublicPort,$config.ApiPort,$config.RagPort)})
