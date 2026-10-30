@@ -1,0 +1,19 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "云端测试：检查连接",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/scripts/publish-test.ps1", "-Check"],
+      "problemMatcher": []
+    },
+    {
+      "label": "云端测试：发布当前提交",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/scripts/publish-test.ps1"],
+      "problemMatcher": []
+    }
+  ]
+}

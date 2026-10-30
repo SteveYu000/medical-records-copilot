@@ -1,0 +1,17 @@
+{
+  "Environment": "cloud-test",
+  "ProjectRoot": "C:\\apps\\medical-records-copilot",
+  "IisSite": "REPLACE_WITH_TEST_SITE_NAME",
+  "TestUrl": "https://REPLACE_WITH_TEST_DOMAIN",
+  "ApiService": "MedicalRecordsApi",
+  "WorkerService": "MedicalRecordsWorker",
+  "RagService": "MedicalRecordsRag",
+  "ApiXml": "services/medical-api.xml",
+  "WorkerXml": "services/medical-worker.xml",
+  "RagXml": "services/medical-rag.xml",
+  "ApiPort": 8000,
+  "RagPort": 8077,
+  "PythonLauncher": "py.exe",
+  "PgDump": "C:\\Program Files\\PostgreSQL\\17\\bin\\pg_dump.exe",
+  "RagRequirements": "requirements.txt"
+}

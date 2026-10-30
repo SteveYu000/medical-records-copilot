@@ -1,0 +1,7 @@
+{
+  "Host": "server.example.test",
+  "Port": 22,
+  "User": "Administrator",
+  "ProjectRoot": "C:\\apps\\medical-records-copilot",
+  "IdentityFile": "work/cloud-test-ssh/id_ed25519"
+}

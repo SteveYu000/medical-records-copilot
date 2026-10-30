@@ -1,0 +1,17 @@
+{
+  "Environment": "cloud-test",
+  "Runtime": "native",
+  "ProjectRoot": "C:\\apps\\medical-records-copilot",
+  "SourceRoot": "C:\\apps\\medical-records-copilot\\end-api",
+  "BasePython": "C:\\Python312\\python.exe",
+  "NginxRoot": "C:\\apps\\medical-records-copilot\\end-api\\tools\\nginx",
+  "RagStore": "C:\\apps\\medical-records-copilot\\rag_store",
+  "RagRequirements": "requirements.txt",
+  "ApiPort": 8000,
+  "RagPort": 8077,
+  "PublicPort": 80,
+  "LegacyTask": "MedicalRecordsCopilot",
+  "ServicePrefix": "MRCCloud",
+  "PgDump": "pg_dump.exe",
+  "TestUrl": "http://server.example.test"
+}

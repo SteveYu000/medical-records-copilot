@@ -92,6 +92,9 @@ docker compose exec rag python scripts/build_index.py
 
 生产部署需使用 HTTPS、真实账号与患者授权，将 `APP_ENV=production`、`COOKIE_SECURE=true` 和 `TRUSTED_ORIGINS` 配置为实际环境，并使用 PostgreSQL。当前 Compose 是单机配置，并发容量和故障恢复应在目标硬件验证。
 
+Windows Server 2022 原生部署（IIS、PostgreSQL、Windows 服务）参见 [部署手册](docs/windows-server-2022.md)。
+已初始化的云端测试站点支持 `scripts/publish-test.ps1` 一键发布；首次 SSH 公钥及本地/服务器配置见手册的“云端测试版本的一键发布”。
+
 ## 测试
 
 ```powershell
