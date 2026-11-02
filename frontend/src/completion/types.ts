@@ -12,7 +12,8 @@ export interface NormalizationEvidence {
   retrieval_mode?: 'hybrid' | 'local_chunks';
 }
 export interface NormalizationEdit {
-  id: string; original: string; replacement: string; kind: 'terminology' | 'wording' | 'filler'; reason: string;
+  id: string; original: string; replacement: string;
+  kind: 'terminology' | 'wording' | 'filler' | 'formatting' | 'disfluency' | 'correction'; reason: string;
   evidence?: { evidence_id: string; quote: string }[]; review_reason?: string;
 }
 export interface NormalizationReport {

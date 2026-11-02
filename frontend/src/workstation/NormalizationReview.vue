@@ -4,9 +4,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <script setup lang="ts">
-import type { NormalizationReport } from '../completion/types'
+import type { NormalizationEdit, NormalizationReport } from '../completion/types'
 const props = defineProps<{ report: NormalizationReport; warnings: string[] }>()
 function reference(id: string) { return props.report.evidence?.find(item => item.id === id) }
+function editLabel(kind: NormalizationEdit['kind']) {
+  return { terminology: '术语纠正', wording: '表达整理', filler: '表达整理', formatting: '格式规范',
+    disfluency: '口语去重', correction: '口误纠正' }[kind]
+}
 function sourceLabel(id: string) {
   const item = reference(id)
   if (item?.source !== 'knowledge_base') return '联网检索'
@@ -27,7 +31,7 @@ function safeUrl(value?: string) {
     <article v-for="change in report.changes" :key="change.unit_id" class="normalization-change">
       <p><b>原文：</b>{{ change.original }}</p><p><b>整理：</b>{{ change.text || '（仅语气词，已去除）' }}</p>
       <div v-for="edit in change.edits" :key="edit.id" class="normalization-edit">
-        <span>{{ edit.kind === 'terminology' ? '术语纠正' : '表达整理' }} · {{ edit.reason }}</span>
+        <span>{{ editLabel(edit.kind) }} · {{ edit.reason }}</span>
         <blockquote v-for="(citation, index) in edit.evidence" :key="index">
           <a v-if="safeUrl(reference(citation.evidence_id)?.url)" :href="safeUrl(reference(citation.evidence_id)?.url)" target="_blank" rel="noopener noreferrer">{{ reference(citation.evidence_id)?.title }}</a>
           <b v-else>{{ reference(citation.evidence_id)?.title }}</b>

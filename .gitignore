@@ -29,3 +29,5 @@ frontend/public/LICENSE.txt
 frontend/public/COPYRIGHT.txt
 frontend/public/source.tar.gz
 frontend/public/source-manifest.json
+
+output/

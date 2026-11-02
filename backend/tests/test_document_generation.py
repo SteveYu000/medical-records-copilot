@@ -4,12 +4,13 @@
 import json
 
 import pytest
+from sqlalchemy import func, select, update
+
 from app.modules.clinical_facts import extraction
 from app.modules.clinical_facts.models import ClinicalFact
 from app.modules.documents.models import ClinicalDocument, DocumentGeneration
 from app.modules.documents.service import plain_document
 from app.modules.rounds.models import Round
-from sqlalchemy import func, select, update
 
 
 def test_generation_normalizes_draft_and_persists_evidence_without_editing_input(client, environment, monkeypatch):
@@ -84,6 +85,25 @@ def organize(client, document, round_item, key="organize"):
     return client.post(f"/api/documents/{document['id']}/organize", json={
         "expected_revision": document["revision"], "expected_input_revision": round_item["input_revision"],
         "request_key": key})
+
+
+def test_organize_formats_dictation_and_records_changes_without_rewriting_facts(client, environment):
+    text = "左上、左上呃呃，下下肢肌力均四加级。八月二日上午九点拟给药零点五克。"
+    encounter, round_item, document = prepare(client, text=text)
+    response = organize(client, document, round_item)
+    assert response.status_code == 200, response.text
+    doc = response.json()["document"]
+    generated = "\n".join(section["text"] for section in doc["sections"])
+    assert "左上、下肢肌力均4+级。" in generated
+    assert "8月2日 9:00拟给药0.5g。" in generated
+    assert doc["generation"]["normalization"]["changes"]
+    assert client.get(f"/api/rounds/{round_item['id']}").json()["input_text"] == text
+    facts = client.get(f"/api/encounters/{encounter['id']}/facts").json()["items"]
+    for fact in facts:
+        source = fact["source"]
+        assert text[source["start"]:source["end"]] == fact["statement"]
+    assert any("四加级" in fact["statement"] for fact in facts)
+    assert client.get(f"/api/documents/{doc['id']}").json()["generation"]["normalization"] == doc["generation"]["normalization"]
 
 
 @pytest.mark.parametrize("opening,closing", [('“', '”'), ('`', '`')])
@@ -251,7 +271,8 @@ def test_generation_uses_only_latest_confirmed_recording_revision(client, enviro
             text="原始识别文字。", segments=[], raw_output={}, model="test", model_version="test")
         db.add(transcript)
         db.flush()
-        revision = Revision(transcript_id=transcript.id, number=1, text="右上肢肌力3级。", changes=[], author_id=document["owner_id"])
+        revision_text = "左上、左上呃呃，下下肢肌力均四加级。八月二日上午九点予药五毫克。"
+        revision = Revision(transcript_id=transcript.id, number=1, text=revision_text, changes=[], author_id=document["owner_id"])
         db.add(revision)
         db.flush()
         db.add(ReviewHead(transcript_id=transcript.id, revision=1, current_revision_id=revision.id))
@@ -262,7 +283,12 @@ def test_generation_uses_only_latest_confirmed_recording_revision(client, enviro
     response = organize(client, document, round_item)
     assert response.status_code == 200, response.text
     doc = response.json()["document"]
-    assert "右上肢肌力3级。" in "".join(section["text"] for section in doc["sections"])
+    generated = "".join(section["text"] for section in doc["sections"])
+    assert "左上、下肢肌力均4+级。" in generated
+    assert "8月2日 9:00予药5mg。" in generated
+    assert all(change["source"]["kind"] == "transcript_revision" for change in doc["generation"]["normalization"]["changes"])
+    with environment() as db:
+        assert db.get(Revision, revision_id).text == revision_text
     with environment.begin() as db:
         job = TranscriptionJob(recording_id=recording_id, generation=2, status="completed")
         db.add(job)

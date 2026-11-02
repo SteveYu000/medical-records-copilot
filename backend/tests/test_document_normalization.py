@@ -5,6 +5,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
+
 from app.core.config import Settings
 from app.modules.clinical_facts.extraction import source_units
 from app.modules.documents import normalization as wording
@@ -103,7 +104,8 @@ def test_terminology_change_requires_exact_evidence_and_keeps_original_source(se
     ("拟复查", "已复查"), ("昨日", "今日"), ("0.5g", "5mg"), ("37℃", "37°F"),
 ])
 def test_protected_changes_are_rejected_before_retrieval(settings, monkeypatch, original, replacement):
-    install_model(monkeypatch, settings, [proposal(original, replacement)])
+    baseline, _ = wording.dictation.normalize(original)
+    install_model(monkeypatch, settings, [proposal(baseline, replacement)])
 
     def retrieve(terms, excluded):
         assert terms == []
@@ -111,8 +113,9 @@ def test_protected_changes_are_rejected_before_retrieval(settings, monkeypatch, 
 
     monkeypatch.setattr(retrieval, "retrieve", retrieve)
     result = wording.normalize(units(original + "。"))
-    assert result["texts"]["0"] == original + "。"
-    assert not result["report"]["changes"] and result["report"]["suggestions"]
+    assert result["texts"]["0"] == baseline + "。"
+    assert result["report"]["suggestions"]
+    assert not any(edit["kind"] == "terminology" for change in result["report"]["changes"] for edit in change["edits"])
 
 
 @pytest.mark.parametrize("quote", ["不存在的引用", "规范表述", ""])
@@ -231,3 +234,40 @@ def test_normalization_can_be_disabled(settings):
     result = wording.normalize(units("嗯，病人说，头疼啊。"))
     assert result["texts"]["0"] == "嗯，病人说，头疼啊。"
     assert result["report"]["mode"] == "disabled"
+
+
+def test_dictation_rules_work_offline_and_keep_original_source_spans(settings):
+    original = "左上、左上呃呃，下下肢肌力均四加级。八月二日上午九点予药零点五克。"
+    raw = units(original)
+    result = wording.normalize(raw)
+    assert list(result["texts"].values()) == ["左上、下肢肌力均4+级。", "8月2日 9:00予药0.5g。"]
+    assert [item["statement"] for item in raw] == ["左上、左上呃呃，下下肢肌力均四加级。", "八月二日上午九点予药零点五克。"]
+    for change in result["report"]["changes"]:
+        source = change["source"]
+        assert original[source["start"]:source["end"]] == change["original"]
+        assert change["requires_review"]
+        assert all(edit["id"] for edit in change["edits"])
+    assert {edit["kind"] for change in result["report"]["changes"] for edit in change["edits"]} >= {"formatting", "disfluency"}
+
+
+@pytest.mark.parametrize("original,replacement", [
+    ("零点五克", "5g"), ("四加级", "4-级"), ("五毫克每公斤", "5mg/h"),
+])
+def test_model_cannot_change_rules_normalized_quantity_grade_or_unit(settings, monkeypatch, original, replacement):
+    source = "右上肢肌力" + original if original == "四加级" else "拟予药" + original
+    baseline, _ = wording.dictation.normalize(source)
+    formatted = "4+级" if original == "四加级" else "0.5g" if original == "零点五克" else "5mg/kg"
+    calls = install_model(monkeypatch, settings, [proposal(formatted, replacement, "wording")])
+    monkeypatch.setattr(retrieval, "retrieve", lambda *args: ([], []))
+    result = wording.normalize(units(source + "。"))
+    assert result["texts"]["0"] == baseline + "。"
+    assert result["report"]["suggestions"]
+    assert calls[0][1]["clauses"][0]["text"] == baseline + "。"
+
+
+def test_explicit_correction_is_recorded_and_uncued_conflict_is_not_deleted(settings):
+    text = "给药五毫克，不对，十毫克。左上肢肌力3级，右上肢肌力4级。"
+    result = wording.normalize(units(text))
+    assert list(result["texts"].values()) == ["给药10mg。", "左上肢肌力3级，右上肢肌力4级。"]
+    assert any(edit["kind"] == "correction" for edit in result["report"]["changes"][0]["edits"])
+    assert any("录音" in warning for warning in result["warnings"])
