@@ -490,10 +490,6 @@ onUnmounted(() => { if (clockTimer) clearInterval(clockTimer) })
           </div>
           <div v-else class="mn-empty"><span class="mn-spinner"></span>正在加载病历…</div>
 
-          <div v-if="doc && !readOnly" class="mn-actions sticky">
-            <button class="mn-secondary" :disabled="busy" @click="saveOnly">保存草稿</button>
-            <button class="mn-primary" :disabled="busy" @click="runReview">{{ busy ? '正在审查…' : '完成并审查' }}</button>
-          </div>
           <p v-if="localInfo" class="mn-info">{{ localInfo }}</p>
           <p v-if="notice" class="mn-error" role="alert">{{ notice }}</p>
         </section>
@@ -601,12 +597,20 @@ onUnmounted(() => { if (clockTimer) clearInterval(clockTimer) })
       </template>
     </main>
 
-    <nav v-if="ws.user.value" class="mn-nav" aria-label="手机端导航">
-      <button :class="{ active: navActive === 'patients' }" @click="screen = 'patients'"><Icon name="files" />患者</button>
-      <button :class="{ active: navActive === 'capture' }" @click="goCapture"><Icon name="clipboard" />查房</button>
-      <button :class="{ active: navActive === 'drafts' }" @click="screen = 'drafts'"><Icon name="file-plus" />病历</button>
-      <button :class="{ active: navActive === 'me' }" @click="screen = 'me'"><Icon name="user" />我的</button>
-    </nav>
+    <footer v-if="ws.user.value" class="mn-footer">
+      <div v-if="screen === 'edit' && doc && !readOnly" class="mn-edit-actions">
+        <div class="mn-actions">
+          <button class="mn-secondary" :disabled="busy" @click="saveOnly">保存草稿</button>
+          <button class="mn-primary" :disabled="busy" @click="runReview">{{ busy ? '正在审查…' : '完成并审查' }}</button>
+        </div>
+      </div>
+      <nav class="mn-nav" aria-label="手机端导航">
+        <button :class="{ active: navActive === 'patients' }" @click="screen = 'patients'"><Icon name="files" />患者</button>
+        <button :class="{ active: navActive === 'capture' }" @click="goCapture"><Icon name="clipboard" />查房</button>
+        <button :class="{ active: navActive === 'drafts' }" @click="screen = 'drafts'"><Icon name="file-plus" />病历</button>
+        <button :class="{ active: navActive === 'me' }" @click="screen = 'me'"><Icon name="user" />我的</button>
+      </nav>
+    </footer>
 
     <div v-if="createOpen" class="mn-mask" @click.self="createOpen = false">
       <section class="mn-sheet" role="dialog" aria-modal="true" aria-labelledby="create-patient-title">
