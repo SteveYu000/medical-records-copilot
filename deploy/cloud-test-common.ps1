@@ -2,9 +2,26 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 
 function Invoke-CheckedCommand {
-    param([string]$Executable, [string[]]$Arguments)
+    param([string]$Executable, [string[]]$Arguments, [string]$Step = '')
     & $Executable @Arguments
-    if ($LASTEXITCODE -ne 0) { throw "$Executable failed (exit $LASTEXITCODE)." }
+    if ($LASTEXITCODE -ne 0) {
+        if ($Step) { throw "Step '$Step' failed: $Executable exited with code $LASTEXITCODE. Review the command output above." }
+        throw "$Executable failed (exit $LASTEXITCODE)."
+    }
+}
+
+function New-CloudTestWorkspace {
+    param([string]$RepositoryRoot)
+    # Never reuse pytest-of-USER: earlier runs under another Windows security
+    # context can leave that directory inaccessible. A unique base also avoids
+    # pytest removing another run's temporary files when --basetemp is supplied.
+    $path = Join-Path $RepositoryRoot ('work\cloud-test\checks-' + [Guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $path -ErrorAction Stop | Out-Null
+    return [pscustomobject]@{
+        Root = $path
+        TemporaryRoot = Join-Path $path 'tmp'
+        CacheRoot = Join-Path $path 'cache'
+    }
 }
 
 function Protect-CloudBackupDirectory {

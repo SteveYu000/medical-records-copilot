@@ -54,21 +54,24 @@ try {
         $sshArguments = @(Get-CloudSshArguments $config $repositoryRoot)
         Invoke-RemotePowerShell 'Write-Output "SSH authentication succeeded."'
         if (-not $SkipTests) {
-            Invoke-CheckedCommand 'npm.cmd' @('--prefix', 'frontend', 'test')
-            Invoke-CheckedCommand $python @('-m', 'pytest', 'backend/tests', '-q')
+            Invoke-CheckedCommand 'npm.cmd' @('--prefix', 'frontend', 'test') -Step 'Frontend tests'
+            $testWorkspace = New-CloudTestWorkspace -RepositoryRoot $repositoryRoot
+            Write-Host ("Backend test workspace: " + $testWorkspace.Root)
+            Invoke-CheckedCommand $python @('-X', 'utf8', '-m', 'pytest', 'backend/tests', '-q',
+                '--basetemp', $testWorkspace.TemporaryRoot, '-o', ('cache_dir=' + $testWorkspace.CacheRoot)) -Step 'Backend tests'
         }
     }
     $releaseId = $commit + '-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
     $localDirectory = Join-Path $repositoryRoot "work\cloud-test\$releaseId"
     New-Item -ItemType Directory -Path $localDirectory -Force | Out-Null
     $archive = Join-Path $localDirectory 'source.zip'
-    Invoke-CheckedCommand $python @('-X', 'utf8', 'deploy/cloud_test_release.py', 'pack', $repositoryRoot, $archive)
+    Invoke-CheckedCommand $python @('-X', 'utf8', 'deploy/cloud_test_release.py', 'pack', $repositoryRoot, $archive) -Step 'Source package'
     $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($PackageOnly) { Write-Output "Package only: $archive"; exit 0 }
     if ($native) {
-        Invoke-CheckedCommand 'npm.cmd' @('--prefix','frontend','run','build')
+        Invoke-CheckedCommand 'npm.cmd' @('--prefix','frontend','run','build') -Step 'Frontend build'
         $frontend = Join-Path $localDirectory 'frontend.zip'
-        Invoke-CheckedCommand $python @('-X','utf8','deploy/cloud_test_release.py','frontend-pack',(Join-Path $repositoryRoot 'frontend/dist'),$frontend)
+        Invoke-CheckedCommand $python @('-X','utf8','deploy/cloud_test_release.py','frontend-pack',(Join-Path $repositoryRoot 'frontend/dist'),$frontend) -Step 'Frontend package'
         $frontendHash = (Get-FileHash -LiteralPath $frontend -Algorithm SHA256).Hash.ToLowerInvariant()
         $wrapper = Join-Path $repositoryRoot 'work/cloud-test/tools/WinSW-x64.exe'
         if (-not (Test-Path -LiteralPath $wrapper)) {
